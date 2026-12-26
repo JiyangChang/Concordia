@@ -32,25 +32,35 @@ rule repeat_famdb_setup:
         FD=$(dirname "$(python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$FAMDB")")
         # bin/famdb.py may be a wrapper; the installation is the share/famdb-* directory next to it
         [ -f "$FD/famdb_globals.py" ] || FD=$(ls -d "$(dirname "$FAMDB")"/../share/famdb-* 2>/dev/null | head -n 1)
-        if python3 "$FD/famdb.py" info > /dev/null 2>&1; then
-            echo "FamDB already available in $FD"
-        else
-            if [ -z "{params.dfam}" ] || ! ls {params.dfam}/*.h5 > /dev/null 2>&1; then
-                echo "ERROR: RepeatMasker needs a Dfam FamDB; set repeat.dfam_dir to a directory with dfam*.0.h5 (see docs/deployment_guide.md)" >&2
-                exit 1
-            fi
+        # link every *.h5 of repeat.dfam_dir (every run: component files added later are picked up as well)
+        if [ -n "{params.dfam}" ] && ls {params.dfam}/*.h5 > /dev/null 2>&1; then
             mkdir -p "$FD/Libraries/famdb"
             ln -sf {params.dfam}/*.h5 "$FD/Libraries/famdb/"
-            echo "linked $(ls {params.dfam}/*.h5 | tr '\\n' ' ') into $FD/Libraries/famdb"
+            echo "linked $(ls {params.dfam}/*.h5 | tr '\n' ' ') into $FD/Libraries/famdb"
+        fi
+        if ! python3 "$FD/famdb.py" info > /dev/null 2>&1; then
+            echo "ERROR: RepeatMasker needs a Dfam FamDB; set repeat.dfam_dir to a directory with dfam*.0.h5 (see docs/deployment_guide.md)" >&2
+            exit 1
         fi
         python3 "$FD/famdb.py" info | sed -n '1,8p'      # sed reads everything (head would cause SIGPIPE)
+        # the family consensus sequences (component files) are needed by RepeatModeler's RepeatClassifier, used by
+        # EDTA's LINE and RepeatModeler steps; with the root partition only they silently produce empty libraries
+        N=$( (python3 "$FD/famdb.py" fasta_all 2> /dev/null || true) | grep -c -m 1 '^>' || true)
+        if [ "$N" != "1" ]; then
+            echo "ERROR: the Dfam FamDB has no consensus sequences (only the root partition dfam*.0.h5?). Add" >&2
+            echo "  dfam40.curated.consensus.0.h5 and dfam40.uncurated.consensus.0.h5 to repeat.dfam_dir" >&2
+            echo "  (scripts/download_databases.sh, step dfam_components); otherwise EDTA's LINE / RepeatModeler libraries stay empty" >&2
+            exit 1
+        fi
+        echo "FamDB consensus sequences: available"
         touch {output}
         """, env="repeat")
 
 
 rule edta:
     input:
-        famdb=rules.repeat_famdb_setup.output,
+        # ancient: re-running the FamDB check (e.g. after adding Dfam files) must not re-run this step
+        famdb=ancient(rules.repeat_famdb_setup.output),
         genome=GENOME,
         cds=[EDTA_CDS] if EDTA_CDS else [],   # repeat.edta_cds: user-specified CDS FASTA, default none
     output:
@@ -73,16 +83,34 @@ rule edta:
         "../envs/repeat.yaml"
     shell:
         # EDTA reuses its earlier intermediate results (--overwrite 0, its default)
-        SH(RESUME_GUARD("rm -rf ./genome.fa ./genome.fa.mod*") + """
+        SH(RESUME_GUARD("rm -rf ./genome.fa ./genome.fa.mod*", inputs="{input.genome} {input.cds}") + """
         ln -sf {input.genome} genome.fa
         EDTA.pl --genome genome.fa --species others --step all \\
                 --sensitive {params.sensitive} --anno 1 --threads {threads} {params.cds} {params.u}
         """, env="repeat", workdir="{params.workdir}", versions="EDTA.pl -h 2>&1 | grep -i version | head -n 1")
 
 
+rule edta_raw_check:
+    """Size of EDTA's raw library per method; warns when LINE / RepeatModeler are empty (I-05)."""
+    input:
+        O("01_Repeat/EDTA/genome.fa.mod.EDTA.TEanno.sum"),
+    output:
+        O("01_Repeat/stats/edta_raw_library.tsv"),
+    params:
+        script=script("01_Repeat", "01b_edta_raw_check"),
+        raw=O("01_Repeat/EDTA/genome.fa.mod.EDTA.raw"),
+    log:
+        **logs("01_Repeat", "01b_edta_raw_check"),
+    shell:
+        SH(PY("edta_raw_check.py") + """ --raw-dir {params.raw} --out {output}
+        cat {output}
+        """)
+
+
 rule repeatmasker:
     input:
-        famdb=rules.repeat_famdb_setup.output,
+        # ancient: re-running the FamDB check (e.g. after adding Dfam files) must not re-run this step
+        famdb=ancient(rules.repeat_famdb_setup.output),
         genome=GENOME,
         lib=rules.edta.output.lib,
     output:

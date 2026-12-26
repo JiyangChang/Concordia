@@ -150,6 +150,8 @@ gemoma:
   #   bioconda wrapper (verified for gemoma 1.9: the wrapper adds CLI itself, do not add it): "GeMoMa -Xmx{mem_gb}g"
   #   jar file directly (CLI needed): "java -Xmx{mem_gb}g -jar /path/GeMoMa-1.9.jar CLI"
   cmd: "GeMoMa -Xmx{mem_gb}g"
+  jvm_fraction: 0.7              # JVM heap ({mem_gb}) = this share of resources.gemoma.mem; the rest is left to the
+                                 #   mmseqs searches GeMoMa starts (a heap of almost all memory got them OOM-killed)
   # RNA evidence for GeMoMa: ERE extracts introns (correct splice sites / exon borders) and coverage (attributes
   #   tie / tpc) once from a BAM, shared by all homologous species (04_Homology/GeMoMa/ERE/).
   #   With short reads: always 02_RNA/merged/sr.bam (this option has no effect).
@@ -275,7 +277,12 @@ function:
   kegg_pathway_names: download   # KEGG pathway names: download = fetched at run time from https://rest.kegg.jp/list/pathway
                                  #   (KEGG REST is for academic use only); or a pre-downloaded file; null = no names
 
-# Resources per task class (default applies to tasks not listed)
+# Resources per step. Every step reads them: resources.<name> here, else a built-in default of that step (sized for
+# a large genome, see docs/deployment_guide.md), else resources.default. Names besides those below: lai, fastp,
+# nanoplot, evm_tune_run, final_tesorter, interproscan_setup, miniprot_index, miniprot, hisat2_index, hisat2_align,
+# minimap2_align, merge_bam, stringtie, eviann_group_bam, bam_sample_stats, lr_sample_chains, sr_junctions.
+# Memory needs grow with genome size and repeat content: see the table in docs/deployment_guide.md (e.g. a 3.7 Gb
+# genome with 71% TEs needed about 360 GB for EDTA, 160 GB for BRAKER4, 90 GB for EviAnn, 50 GB for RepeatMasker).
 #   threads : number of threads (never more than --cores when running locally)
 #   mem     : memory with unit: 16G, 512M, 1.5T (a bare number = G). Binary units as in sbatch --mem:
 #             1G = 1024 MB, so mem: 16G requests exactly what sbatch --mem=16G does (16384 MB). On SLURM keep a job
@@ -285,17 +292,18 @@ function:
 # Use: on SLURM they become --cpus-per-task / --mem / --time; jobs exceeding time or memory are killed by the scheduler.
 #   Locally they are only used for scheduling (with a global mem_mb limit in the profile, the memory of jobs running
 #   at the same time never exceeds it); processes are not limited or killed, and runtime has no effect.
-#   A few tools use the values directly: GeMoMa JVM -Xmx = mem - 2 GB, Merqury (meryl) memory =
+#   A few tools use the values directly: GeMoMa JVM -Xmx = gemoma.jvm_fraction x mem, Merqury (meryl) memory =
 #   mem - 4 GB, BRAKER4 config.ini (cpus_per_task / mem_of_node / max_runtime).
 resources:
+  retry_factor: 1.5              # memory and runtime x 1.5 for every further attempt (restart-times in the profile)
   default:      {threads: 8,  mem: 16G,   runtime: 12h}
-  edta:         {threads: 48, mem: 48G,   runtime: 7d}
+  edta:         {threads: 48, mem: 48G,   runtime: 7d}   # 240 Mb genome: 24 GB used; 3.7 Gb: about 360 GB
   braker4:      {threads: 48, mem: 128G,  runtime: 3d}
   eviann:       {threads: 32, mem: 96G,   runtime: 2d}
   gemoma:       {threads: 32, mem: 64G,   runtime: 2d}
   gemoma_ere:   {threads: 1,  mem: 16G,   runtime: 12h}
   evm:          {threads: 32, mem: 8G,    runtime: 1d}
-  repeatmasker: {threads: 32, mem: 8G,    runtime: 2d}
+  repeatmasker: {threads: 32, mem: 64G,   runtime: 3d}  # the final ProcessRepeats step needs the most memory
   refine:       {threads: 1,  mem: 16G,   runtime: 12h}
   interproscan: {threads: 16, mem: 32G,   runtime: 1d}
   eggnog:       {threads: 32, mem: 64G,   runtime: 1d}

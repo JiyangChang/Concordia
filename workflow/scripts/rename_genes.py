@@ -22,7 +22,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fastaio import parse_attrs  # noqa: E402
-from gff_models import load_models  # noqa: E402
+from gff_models import cds_phases, load_models, start_phase  # noqa: E402
 
 KEEP_ATTRS = ("refine_rule", "eviann_support", "refine_support")
 
@@ -60,11 +60,12 @@ def chrom_codes(order, regex, overrides, unplaced):
     return codes
 
 
-def structure(t):
+def structure(t, strand):
+    """(exons, cds, start phase of the first CDS)."""
     feats = t["feats"]
     cds = sorted((int(f[3]), int(f[4])) for f in feats if f[2] == "CDS")
     exons = sorted((int(f[3]), int(f[4])) for f in feats if f[2] == "exon") or list(cds)
-    return exons, cds
+    return exons, cds, start_phase(feats, strand)
 
 
 def write_models(fh, genes, new_ids, kind, step_rows, order):
@@ -78,9 +79,9 @@ def write_models(fh, genes, new_ids, kind, step_rows, order):
         at = parse_attrs(row[8])
         txs = []
         for tid, t in g["tx"].items():
-            exons, cds = structure(t)
+            exons, cds, p0 = structure(t, strand)
             if exons:
-                txs.append((tid, exons, cds))
+                txs.append((tid, exons, cds, p0))
         if kind == "mRNA":
             txs.sort(key=lambda x: (-sum(e - s + 1 for s, e in x[2]), x[1][0][0]))
         else:
@@ -92,7 +93,7 @@ def write_models(fh, genes, new_ids, kind, step_rows, order):
         fh.write(f"{seqid}\t{src}\tgene\t{gs}\t{ge}\t.\t{strand}\t.\t"
                  f"ID={new};Name={new};biotype={biotype};source_id={gid}{extra}\n")
         step_rows.append(("gene", gid, new, seqid, gs, ge))
-        for k, (tid, exons, cds) in enumerate(txs, 1):
+        for k, (tid, exons, cds, p0) in enumerate(txs, 1):
             tnew = f"{new}.{k}"
             step_rows.append((kind, tid, tnew, seqid, exons[0][0], exons[-1][1]))
             fh.write(f"{seqid}\t{src}\t{kind}\t{exons[0][0]}\t{exons[-1][1]}\t.\t{strand}\t.\t"
@@ -109,10 +110,7 @@ def write_models(fh, genes, new_ids, kind, step_rows, order):
             for typ, segs, tagname in (("five_prime_UTR", utr5, "utr5p"), ("three_prime_UTR", utr3, "utr3p")):
                 for i, (a, b) in enumerate(segs, 1):
                     fh.write(f"{seqid}\t{src}\t{typ}\t{a}\t{b}\t.\t{strand}\t.\tID={tnew}.{tagname}{i};Parent={tnew}\n")
-            done, phase = 0, {}
-            for a, b in (cds if strand != "-" else list(reversed(cds))):
-                phase[(a, b)] = (3 - done % 3) % 3
-                done += b - a + 1
+            phase = cds_phases(cds, strand, p0)      # keeps the frame of 5'-incomplete models
             for a, b in cds:
                 fh.write(f"{seqid}\t{src}\tCDS\t{a}\t{b}\t.\t{strand}\t{phase[(a, b)]}\tID={tnew}.cds;Parent={tnew}\n")
 

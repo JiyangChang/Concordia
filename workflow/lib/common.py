@@ -113,6 +113,31 @@ def _tissue(row, table):
     return t
 
 
+# Built-in defaults of steps without an entry in the resources section (sized from a 3.7 Gb test genome; smaller
+# genomes need less). Precedence: resources.<name> in config.yaml > these > resources.default.
+BUILTIN_RESOURCES = {
+    "repeatmasker":       {"threads": 32, "mem": "64G", "runtime": "3d"},
+    "gemoma_ere":         {"threads": 1, "mem": "16G", "runtime": "12h"},
+    "lai":                {"threads": 8, "mem": "24G", "runtime": "3d"},
+    "fastp":              {"threads": 8, "mem": "8G", "runtime": "12h"},
+    "nanoplot":           {"threads": 4, "mem": "8G", "runtime": "12h"},
+    "evm_tune_run":       {"threads": 4, "mem": "8G", "runtime": "1d"},
+    "final_tesorter":     {"threads": 8, "mem": "16G", "runtime": "1d"},
+    "interproscan_setup": {"threads": 4, "mem": "8G", "runtime": "12h"},
+    "miniprot_index":     {"threads": 16, "mem": "32G", "runtime": "12h"},
+    "miniprot":           {"threads": 16, "mem": "32G", "runtime": "2d"},
+    "hisat2_index":       {"threads": 16, "mem": "24G", "runtime": "1d"},
+    "hisat2_align":       {"threads": 16, "mem": "32G", "runtime": "2d"},
+    "minimap2_align":     {"threads": 16, "mem": "32G", "runtime": "2d"},
+    "merge_bam":          {"threads": 8, "mem": "16G", "runtime": "1d"},
+    "stringtie":          {"threads": 8, "mem": "40G", "runtime": "2d"},
+    "eviann_group_bam":   {"threads": 4, "mem": "16G", "runtime": "1d"},
+    "bam_sample_stats":   {"threads": 4, "mem": "8G", "runtime": "12h"},
+    "lr_sample_chains":   {"threads": 4, "mem": "8G", "runtime": "12h"},
+    "sr_junctions":       {"threads": 4, "mem": "8G", "runtime": "12h"},
+}
+
+
 class Project:
     """Validated view of the config plus sample tables."""
 
@@ -220,6 +245,8 @@ class Project:
         if impl not in ("standard", "rust"):
             errs.append("evm.implementation must be 'standard' or 'rust'")
         for k, r in ((self.cfg.get("resources") or {}).items()):
+            if k == "retry_factor":
+                continue
             try:
                 normalize_resources(r or {}, k)
             except ConfigError as e:
@@ -488,8 +515,15 @@ class Project:
         return "" if u in (None, "", "null") else f"-u {float(u)}"
 
     def resources(self, name):
-        """threads / mem_mb (MB) / runtime (minutes) of a step: resources.<name> over resources.default."""
+        """threads / mem_mb (MB) / runtime (minutes) of a step: resources.<name> in config.yaml, else the built-in
+        default of that step (BUILTIN_RESOURCES), else resources.default."""
         res = self.cfg.get("resources", {}) or {}
         d = normalize_resources(res.get("default") or {"threads": 4, "mem_mb": 8000, "runtime": 600}, "default")
+        d.update(normalize_resources(BUILTIN_RESOURCES.get(name) or {}, name))
         d.update(normalize_resources(res.get(name) or {}, name))
         return d
+
+    @property
+    def retry_factor(self):
+        """Memory and runtime are multiplied by this for every further attempt (restart-times in the profile)."""
+        return float((self.cfg.get("resources") or {}).get("retry_factor", 1.5))

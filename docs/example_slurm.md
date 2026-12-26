@@ -112,7 +112,7 @@ resources:
   gemoma:       {threads: 24, mem: 48G,   runtime: 2d}  # one job per homologous species, in parallel
   gemoma_ere:   {threads: 1,  mem: 16G,   runtime: 12h}  # RNA evidence for GeMoMa, once
   evm:          {threads: 32, mem: 8G,    runtime: 1d}
-  repeatmasker: {threads: 32, mem: 8G,    runtime: 2d}
+  repeatmasker: {threads: 32, mem: 64G,   runtime: 3d}
   interproscan: {threads: 16, mem: 32G,   runtime: 1d}  # function.chunks jobs in parallel
   eggnog:       {threads: 32, mem: 64G,   runtime: 1d}
   busco:        {threads: 16, mem: 32G,   runtime: 12h}

@@ -51,7 +51,7 @@ from collections import defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fastaio import parse_attrs, read_fasta, read_gff  # noqa: E402
-from gff_models import load_models  # noqa: E402
+from gff_models import cds_phases, load_models, start_phase  # noqa: E402
 
 STOPS = {"TAA", "TAG", "TGA"}
 COMP = str.maketrans("ACGTNacgtn", "TGCANtgcan")
@@ -147,6 +147,11 @@ def overlap_bp(a, b):
     return n
 
 
+# start phase of every source transcript, by (seqid, strand, CDS segments): emit() continues from it, so that
+# 5'-incomplete models keep their reading frame (I-15: recomputing from phase 0 broke 493 models in a test)
+START_PHASE = {}
+
+
 def genes_from(path, origin):
     out = []
     models, _ = load_models(path)
@@ -158,6 +163,7 @@ def genes_from(path, origin):
             if not cds:
                 continue
             exons = [(int(f[3]), int(f[4])) for f in t["feats"] if f[2] == "exon"]
+            START_PHASE[(seqid, strand, tuple(sorted(cds)))] = start_phase(t["feats"], strand)
             txs.append(Tx(tid, seqid, strand, exons, cds))
         if txs:
             out.append(Gene(gid, seqid, strand, txs, origin))
@@ -432,7 +438,8 @@ def braker4_index(gff, support_tsv):
 
 # ---------------------------------------------------------------- output
 def emit(fh, gid, seqid, strand, source, txs, attrs):
-    """Write gene / mRNA / exon / CDS (phases recomputed) for a list of (tx_id, exons, cds)."""
+    """Write gene / mRNA / exon / CDS for a list of (tx_id, exons, cds); CDS phases are recomputed from the start phase
+    of the source transcript with the same CDS (0 when unknown)."""
     s = min(min(x[1])[0] for x in txs)
     e = max(max(x[1])[1] for x in txs)
     extra = "".join(f";{k}={v}" for k, v in attrs.items())
@@ -442,11 +449,7 @@ def emit(fh, gid, seqid, strand, source, txs, attrs):
         fh.write(f"{seqid}\t{source}\tmRNA\t{exons[0][0]}\t{exons[-1][1]}\t.\t{strand}\t.\tID={tid};Parent={gid}\n")
         for i, (a, b) in enumerate(exons, 1):
             fh.write(f"{seqid}\t{source}\texon\t{a}\t{b}\t.\t{strand}\t.\tID={tid}.exon{i};Parent={tid}\n")
-        order = cds if strand != "-" else list(reversed(cds))
-        done, phases = 0, {}
-        for a, b in order:
-            phases[(a, b)] = (3 - done % 3) % 3
-            done += b - a + 1
+        phases = cds_phases(cds, strand, START_PHASE.get((seqid, strand, tuple(cds)), 0))
         for a, b in cds:
             fh.write(f"{seqid}\t{source}\tCDS\t{a}\t{b}\t.\t{strand}\t{phases[(a, b)]}\tID={tid}.cds;Parent={tid}\n")
 

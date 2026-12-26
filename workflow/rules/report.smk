@@ -10,6 +10,7 @@ rule report:
         rules.data_qc.input,
         O("01_Repeat/EDTA/genome.fa.mod.EDTA.TEanno.sum"),
         rules.repeat_stats.output,
+        rules.edta_raw_check.output,
         [O("02_RNA/qc/alignment_summary.tsv"), O("02_RNA/qc/merged_bam_summary.tsv"),
          O("02_RNA/EviAnn/stats/eviann_stats.tsv")] if HAS_RNA else [],
         [O("02_RNA/qc/long_read_weights.tsv")] if P.has_long else [],

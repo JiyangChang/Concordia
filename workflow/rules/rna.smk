@@ -9,7 +9,10 @@ rule hisat2_index:
     params:
         script=script("02_RNA", "01_hisat2_index"),
         prefix=O("02_RNA/align_short/index/genome"),
-    threads: 16
+    threads: res("hisat2_index")["threads"]
+    resources:
+        mem_mb=res("hisat2_index")["mem_mb"],
+        runtime=res("hisat2_index")["runtime"],
     log:
         **logs("02_RNA", "01_hisat2_index"),
     conda:
@@ -35,9 +38,10 @@ rule hisat2_align:
         reads=lambda w, input: (f"-1 {input.r1} -2 {input.r2}" if P.short_sample(w.sample)["r2"] else f"-U {input.r1}"),
         strand=lambda w: HISAT2_STRAND[P.short_sample(w.sample)["strandness"]],
         max_intron=P.max_intron,
-    threads: 16
+    threads: res("hisat2_align")["threads"]
     resources:
-        mem_mb=32000,
+        mem_mb=res("hisat2_align")["mem_mb"],
+        runtime=res("hisat2_align")["runtime"],
     log:
         **logs("02_RNA", "02_hisat2.{sample}"),
     conda:
@@ -62,9 +66,10 @@ rule minimap2_align:
         script=script("02_RNA", "03_minimap2.{sample}"),
         preset=lambda w: MINIMAP2_PRESET[P.long_sample(w.sample)["platform"]],
         max_intron=P.max_intron,
-    threads: 16
+    threads: res("minimap2_align")["threads"]
     resources:
-        mem_mb=32000,
+        mem_mb=res("minimap2_align")["mem_mb"],
+        runtime=res("minimap2_align")["runtime"],
     log:
         **logs("02_RNA", "03_minimap2.{sample}"),
     conda:
@@ -86,7 +91,10 @@ rule merge_bam:
         flagstat=O("02_RNA/qc/{group}.flagstat.txt"),
     params:
         script=script("02_RNA", "04_merge_bam.{group}"),
-    threads: 8
+    threads: res("merge_bam")["threads"]
+    resources:
+        mem_mb=res("merge_bam")["mem_mb"],
+        runtime=res("merge_bam")["runtime"],
     log:
         **logs("02_RNA", "04_merge_bam.{group}"),
     conda:
@@ -107,21 +115,17 @@ rule stringtie:
     params:
         script=script("02_RNA", f"05_stringtie.{TX_SOURCE}"),
         long="-L" if TX_LONG else "",
-    threads: 8
+    threads: res("stringtie")["threads"]
+    resources:
+        mem_mb=res("stringtie")["mem_mb"],
+        runtime=res("stringtie")["runtime"],
     log:
         **logs("02_RNA", f"05_stringtie.{TX_SOURCE}"),
     conda:
         "../envs/core.yaml"
     shell:
         SH("""
-        # the bioconda StringTie build needs a CPU with AVX2; on older CPUs it dies at once with "Illegal
-        # instruction" (exit 132): say so clearly instead (seen on a cluster with AMD Opteron / Xeon E5 v2 nodes)
-        rc=0; stringtie --version > /dev/null 2>&1 || rc=$?
-        if [ "$rc" -eq 132 ]; then
-            echo "ERROR: StringTie cannot run on $(hostname): its CPU lacks AVX2 (Illegal instruction)." >&2
-            echo "Run the workflow on nodes with AVX2 only: exclude the others with --exclude in slurm_extra of the SLURM profile (see docs/deployment_guide.md)." >&2
-            exit 1
-        fi
+""" + AVX2_CHECK("StringTie") + """
         stringtie {params.long} -p {threads} -o {output} {input}
         """, env="core", versions="stringtie --version")
 
@@ -141,7 +145,10 @@ rule eviann_group_bam:
         script=script("02_RNA", "06a_eviann_group_bam.{tissue}.{kind}"),
     wildcard_constraints:
         kind="sr|lr",
-    threads: 4
+    threads: res("eviann_group_bam")["threads"]
+    resources:
+        mem_mb=res("eviann_group_bam")["mem_mb"],
+        runtime=res("eviann_group_bam")["runtime"],
     log:
         **logs("02_RNA", "06a_eviann_group_bam.{tissue}.{kind}"),
     conda:
@@ -259,7 +266,10 @@ rule bam_sample_stats:
         kind="short|long",
     params:
         script=script("02_RNA", "09_bam_stats.{kind}.{sample}"),
-    threads: 4
+    threads: res("bam_sample_stats")["threads"]
+    resources:
+        mem_mb=res("bam_sample_stats")["mem_mb"],
+        runtime=res("bam_sample_stats")["runtime"],
     log:
         **logs("02_RNA", "09_bam_stats.{kind}.{sample}"),
     conda:
@@ -325,7 +335,10 @@ rule lr_sample_chains:
         weights=lambda w, input: ("" if not LR_WEIGHT else
                                   f"--counts {input.counts}" if input.counts else f"--reads {input.reads}"),
         platform=lambda w: P.long_sample(w.sample)["platform"],
-    threads: 4
+    threads: res("lr_sample_chains")["threads"]
+    resources:
+        mem_mb=res("lr_sample_chains")["mem_mb"],
+        runtime=res("lr_sample_chains")["runtime"],
     log:
         **logs("02_RNA", "12_lr_chains.{sample}"),
     conda:
@@ -366,7 +379,10 @@ rule sr_junctions:
         O("02_RNA/introns/sr_junctions.tsv"),
     params:
         script=script("02_RNA", "13_sr_junctions"),
-    threads: 4
+    threads: res("sr_junctions")["threads"]
+    resources:
+        mem_mb=res("sr_junctions")["mem_mb"],
+        runtime=res("sr_junctions")["runtime"],
     log:
         **logs("02_RNA", "13_sr_junctions"),
     conda:

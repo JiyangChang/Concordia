@@ -688,6 +688,21 @@ def source_support_html(support_tsv, combos_tsv, figdir, name):
             table(sh_, sr_) + fig + table(ch_, cr_, limit=30))
 
 
+def internal_stop_note(path):
+    """Prominent note when final transcripts translate with internal stop codons (normally none)."""
+    if not os.path.exists(path):
+        return ""
+    n = max(0, len(open(path).read().splitlines()) - 1)
+    if not n:
+        return ""
+    return ("<div class='note'><b>" + L("注意：", "Note: ") + "</b>" +
+            L(f"最终结果中有 {n} 个转录本翻译后含内部终止密码子（保留并标记 internal_stop=yes，列表见 "
+              "05_EVM/final/internal_stops.tsv）。正常情况下应为 0 或很少；数量较多时多半是读框问题，请检查后再使用。",
+              f"{n} transcript(s) of the final result translate with internal stop codons (kept and marked "
+              "internal_stop=yes, listed in 05_EVM/final/internal_stops.tsv). Normally there are none or very few; "
+              "many of them usually mean a reading-frame problem: check before using the annotation.") + "</div>")
+
+
 def section_what(name):
     return {"eviann": L("EviAnn 注释（编码基因与 lncRNA）", "EviAnn annotation (coding genes and lncRNAs)"),
             "braker4": L("BRAKER4 注释", "BRAKER4 annotation"), "evm": L("EVM 结果", "EVM result"),
@@ -737,6 +752,48 @@ def _gb(mb):
 CONTAINER_RULES = {"braker4"}     # tools run in Apptainer containers: the benchmark misses their CPU / memory
 
 
+def _mem_mb(text):
+    """sacct memory value ('167667096K', '1.5G', '100000M', '64Gn') -> MiB."""
+    m = re.match(r"([\d.]+)([KMGT]?)", text or "")
+    if not m:
+        return None
+    f = {"": 1 / 1048576, "K": 1 / 1024, "M": 1, "G": 1024, "T": 1048576}[m.group(2)]
+    return float(m.group(1)) * f
+
+
+def sacct_info(job_ids):
+    """{job ID: {"state", "maxrss", "req"}} from SLURM accounting (MaxRSS of the job steps = cgroup memory, which SLURM
+    enforces); {} when sacct is not available. A job counts as OUT_OF_MEMORY when any of its steps was."""
+    import subprocess
+    if not job_ids:
+        return {}
+    out = {}
+    ids = sorted(set(job_ids))
+    for i in range(0, len(ids), 200):
+        try:
+            r = subprocess.run(["sacct", "-n", "-P", "-j", ",".join(ids[i:i + 200]), "-o", "JobID,State,MaxRSS,ReqMem"],
+                               capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            return {}
+        if r.returncode != 0:
+            return {}
+        for line in r.stdout.splitlines():
+            f = line.split("|")
+            if len(f) < 4:
+                continue
+            jid = f[0].split(".")[0].split("_")[0]
+            d = out.setdefault(jid, {"state": "", "maxrss": None, "req": None})
+            if "." not in f[0]:
+                d["state"] = d["state"] if d["state"] == "OUT_OF_MEMORY" else f[1].split()[0]
+                d["req"] = _mem_mb(f[3]) or d["req"]
+            if f[1].startswith("OUT_OF_MEMORY"):
+                d["state"] = "OUT_OF_MEMORY"
+            rss = _mem_mb(f[2])
+            if rss is not None:
+                d["maxrss"] = max(d["maxrss"] or 0, rss)
+    return out
+
+
 def resources_html(outdir, requests_tsv, figdir):
     """Runtime and resources of every job (Snakemake benchmark files <step>/logs/benchmarks/*.tsv) against the
     requested threads / memory / runtime (07_Report/resource_requests.tsv), per rule with suggestions."""
@@ -750,6 +807,12 @@ def resources_html(outdir, requests_tsv, figdir):
             rx = re.escape(x[4])
             rx = re.sub(r"\\\{[^}]*\\\}", "[^/]+", rx)  # escaped {wildcard} -> one path component part
             pats.append((re.compile(rx + "$"), x[0], _num(x[1]), _num(x[2]), _num(x[3])))
+    slurm_ids = {}                               # benchmark file -> SLURM job IDs of all attempts (written by the scripts)
+    for f_ in files:
+        sj = f_[:-4] + ".slurm_jobs"
+        if os.path.exists(sj):
+            slurm_ids[f_] = [l.strip() for l in open(sj) if l.strip()]
+    acct = sacct_info([i for v in slurm_ids.values() for i in v])
     jobs = []
     for f_ in files:
         h, r = read_tsv(f_)
@@ -760,8 +823,14 @@ def resources_html(outdir, requests_tsv, figdir):
         rule, thr, mem, rt = next(((p[1], p[2], p[3], p[4]) for p in pats if p[0].match(rel)), ("?", None, None, None))
         wall, cpu, rss = _num(v.get("s")), _num(v.get("cpu_time")), _num(v.get("max_rss"))
         eff = (100 * cpu / (wall * thr)) if (cpu is not None and wall and thr) else None
+        att = [acct[i] for i in slurm_ids.get(f_, []) if i in acct]
+        ok = [a_ for a_ in att if a_["maxrss"] is not None and a_["state"] != "OUT_OF_MEMORY"]
+        src = "benchmark"
+        if ok:                                   # SLURM's cgroup peak of the last attempt that did not run out
+            rss, src = ok[-1]["maxrss"], "sacct"
+        oom = [a_["req"] for a_ in att if a_["state"] == "OUT_OF_MEMORY"]
         jobs.append({"step": rel.split("/")[0], "job": os.path.basename(f_)[:-4], "rule": rule, "threads": thr,
-                     "mem": mem, "rt": rt, "wall": wall, "cpu": cpu, "rss": rss, "eff": eff})
+                     "mem": mem, "rt": rt, "wall": wall, "cpu": cpu, "rss": rss, "eff": eff, "src": src, "oom": oom})
     if not jobs:
         return ""
     total_wall = sum(j["wall"] or 0 for j in jobs)
@@ -774,16 +843,26 @@ def resources_html(outdir, requests_tsv, figdir):
         thr, mem, rt = js[0]["threads"], js[0]["mem"], js[0]["rt"]
         wmax = max((j["wall"] or 0) for j in js)
         rss = max((j["rss"] or 0) for j in js) or None
+        src = "sacct" if all(j["src"] == "sacct" for j in js) else "benchmark"
+        ooms = [m for j in js for m in j["oom"]]
+        oom_max = max((m for m in ooms if m), default=None)
         cores = max(((j["cpu"] or 0) / j["wall"]) for j in js if j["wall"]) if any(j["wall"] for j in js) else None
         eff = (100 * cores / thr) if (cores is not None and thr) else None
         tips = []
+        if ooms:
+            tips.append(L(f"{len(ooms)} 次尝试内存不足" + (f"（申请 {_gb(oom_max)} GB）" if oom_max else "") +
+                          "，不要低于该值",
+                          f"{len(ooms)} attempt(s) ran out of memory" + (f" (at {_gb(oom_max)} GB)" if oom_max else "") +
+                          ": do not go below"))
         if rss and mem:
             if rss > 0.9 * mem:
                 tips.append(L(f"内存接近或超过申请值，建议 ≥ {int(rss * 1.3 / 1024) + 1}G",
                               f"memory near or above the request: use ≥ {int(rss * 1.3 / 1024) + 1}G"))
-            elif rss < 0.4 * mem and mem >= 4096:
-                tips.append(L(f"内存用量远低于申请值，可降到约 {max(1, int(rss * 1.5 / 1024) + 1)}G",
-                              f"memory far below the request: about {max(1, int(rss * 1.5 / 1024) + 1)}G is enough"))
+            elif rss < 0.4 * mem and mem >= 4096 and src == "sacct" and not ooms:
+                # only from SLURM's own measurement: the benchmark misses short peaks and page cache (a step that ran
+                # out of memory at 32 GB showed a benchmark peak of 32 GB, another 2 GB against 27 GB in sacct)
+                low = max(1, int(rss * 1.5 / 1024) + 1)
+                tips.append(L(f"内存用量远低于申请值，可降到约 {low}G", f"memory far below the request: about {low}G is enough"))
         if eff is not None and thr and thr >= 4 and wmax >= 300 and eff < 40:
             tips.append(L(f"平均只用到约 {cores:.1f} 个核，可减少 threads",
                           f"uses about {cores:.1f} cores on average: fewer threads would do"))
@@ -797,13 +876,13 @@ def resources_html(outdir, requests_tsv, figdir):
         sugg_n += bool(tips)
         rows.append([rule, len(js), _hms(wmax), _hms(sum(j["wall"] or 0 for j in js)),
                      "-" if thr is None else int(thr), "-" if cores is None else f"{cores:.1f}",
-                     "-" if eff is None else f"{eff:.0f}", _gb(rss), _gb(mem) if mem else L("默认", "default"),
+                     "-" if eff is None else f"{eff:.0f}", _gb(rss), src, _gb(mem) if mem else L("默认", "default"),
                      "-" if (not rss or not mem) else f"{100 * rss / mem:.0f}",
                      _hms(rt * 60) if rt else "-", L("；", "; ").join(tips)])
     head = [L("规则", "Rule"), L("作业数", "Jobs"), L("最长用时", "Longest"), L("合计用时", "Total"),
             L("申请线程", "Threads"), L("实际核数", "Cores used"), L("CPU 效率 %", "CPU eff. %"),
-            L("峰值内存 GB", "Peak mem GB"), L("申请内存 GB", "Mem req. GB"), L("内存占比 %", "Mem used %"),
-            L("申请时间", "Runtime req."), L("建议", "Suggestion")]
+            L("峰值内存 GB", "Peak mem GB"), L("内存来源", "Mem source"), L("申请内存 GB", "Mem req. GB"),
+            L("内存占比 %", "Mem used %"), L("申请时间", "Runtime req."), L("建议", "Suggestion")]
     top = sorted(jobs, key=lambda j: -(j["wall"] or 0))[:20]
     fig = bar_figure([f"{j['step']}/{j['job']}" for j in top], [(j["wall"] or 0) / 3600 for j in top], "hours",
                      figdir, "runtime_top", (
@@ -813,7 +892,8 @@ def resources_html(outdir, requests_tsv, figdir):
                      values_text="{:.2f}")
     detail = [[j["step"], j["job"], j["rule"], _hms(j["wall"]), _hms(j["cpu"]),
                "-" if j["threads"] is None else int(j["threads"]), "-" if j["eff"] is None else f"{j['eff']:.0f}",
-               _gb(j["rss"]), _gb(j["mem"]) if j["mem"] else L("默认", "default")]
+               _gb(j["rss"]), j["src"], _gb(j["mem"]) if j["mem"] else L("默认", "default"),
+               len(j["oom"]) or ""]
               for j in sorted(jobs, key=lambda j: -(j["wall"] or 0))]
     return ("<p>" + L("每个作业的实际运行时间、CPU 时间和峰值内存由 Snakemake benchmark 记录（"
                       "&lt;步骤&gt;/logs/benchmarks/*.tsv），与申请的资源（config.yaml 的 resources，未设置的用 profile 默认值）对比，"
@@ -827,12 +907,17 @@ def resources_html(outdir, requests_tsv, figdir):
               f"{len(jobs)} jobs, {_hms(total_wall)} wall-clock time in total (summed over jobs; less in practice when "
               f"they run in parallel); suggestions for {sugg_n} rules.") + "</div>"
             "<p class='muted'>" +
-            L("实际核数 = CPU 时间 / 墙钟时间；CPU 效率 = 实际核数 / 申请线程。峰值内存为 max_rss（含子进程）。"
+            L("实际核数 = CPU 时间 / 墙钟时间；CPU 效率 = 实际核数 / 申请线程。峰值内存：在 SLURM 上取 sacct 的 MaxRSS"
+              "（cgroup 内存，SLURM 按它判定是否超限；内存来源一栏为 sacct），否则取 benchmark 的 max_rss（含子进程，但会漏掉短时"
+              "峰值，可能明显低估；内存来源为 benchmark，此时不给出调低内存的建议）。曾经内存不足的规则会注明，建议不低于当时的申请值。"
               "建议按本次运行的最大值给出（内存留 30–50% 余量）；数据规模不同（例如测试用单条染色体，正式用全基因组）时需按比例放大。"
               "单机运行时内存和时间只用于调度，不会被强制限制；SLURM 上超过申请值的作业会被终止。"
               "BRAKER4 以 executor: slurm 运行时，其子作业不计入。",
-              "Cores used = CPU time / wall-clock time; CPU efficiency = cores used / requested threads. Peak memory is "
-              "max_rss (including child processes). Suggestions are based on the maxima of this run (memory with "
+              "Cores used = CPU time / wall-clock time; CPU efficiency = cores used / requested threads. Peak memory: on "
+              "SLURM the MaxRSS from sacct (cgroup memory, which SLURM enforces; source sacct), otherwise the benchmark "
+              "max_rss (child processes included, but short peaks are missed and it can be far too low; source "
+              "benchmark, and then no lower memory is suggested). Rules that ran out of memory are marked, and no "
+              "suggestion goes below the request at which that happened. Suggestions are based on the maxima of this run (memory with "
               "30–50% headroom); scale them for other data sizes (e.g. a single chromosome in a test versus the whole "
               "genome). Running locally, memory and time are only used for scheduling and not enforced; on SLURM jobs "
               "exceeding the request are killed. With braker4.executor: slurm, BRAKER4's own jobs are not counted.") +
@@ -840,7 +925,8 @@ def resources_html(outdir, requests_tsv, figdir):
             "<details><summary>" + L("全部作业明细", "All jobs") + "</summary>" +
             table([L("步骤", "Step"), L("作业", "Job"), L("规则", "Rule"), L("墙钟时间", "Wall time"),
                    L("CPU 时间", "CPU time"), L("申请线程", "Threads"), L("CPU 效率 %", "CPU eff. %"),
-                   L("峰值内存 GB", "Peak mem GB"), L("申请内存 GB", "Mem req. GB")], detail, limit=1000) +
+                   L("峰值内存 GB", "Peak mem GB"), L("内存来源", "Mem source"), L("申请内存 GB", "Mem req. GB"),
+                   L("内存不足次数", "OOM attempts")], detail, limit=1000) +
             "</details>")
 
 
@@ -1040,6 +1126,18 @@ def build(a, out):
     h, r = read_tsv(R("overview"))
     if h:
         rparts.append("<h3>" + L("总览", "Overview") + "</h3>" + table(h, r))
+    rh, rr = read_tsv(R("edta_raw_library"))
+    if rh:
+        bad = [x[0] for x in rr if x[-1].endswith("_WARNING")]
+        rparts.append(("<div class='note'><b>" + L("警告：", "Warning: ") + "</b>" +
+                       L(f"EDTA 的 {'、'.join(bad)} 原始库为空。通常是 Dfam FamDB 缺少共识序列组件文件"
+                         "（dfam40.curated.consensus.0.h5、dfam40.uncurated.consensus.0.h5），RepeatModeler 的分类步骤失败但 "
+                         "EDTA 不报错；TE 库因此缺少这些家族。补充文件后需重跑 EDTA。",
+                         f"EDTA's raw {', '.join(bad)} library is empty. This usually means the Dfam FamDB lacks the "
+                         "consensus component files (dfam40.curated.consensus.0.h5, dfam40.uncurated.consensus.0.h5): "
+                         "RepeatModeler's classification fails without stopping EDTA, and the TE library misses these "
+                         "families. Add the files and re-run EDTA.") + "</div>" if bad else "") +
+                      "<h3>" + L("EDTA 各方法的原始库", "EDTA raw libraries per method") + "</h3>" + table(rh, rr))
     h, r = read_tsv(R("te_classes"))
     if h and r:
         tops = [x for x in r if x[1] == "(all)"]
@@ -1486,6 +1584,7 @@ def build(a, out):
                   str(max(0, len(open(O("05_EVM/final/internal_stops.tsv")).read().splitlines()) - 1))]]
                 if os.path.exists(O("05_EVM/final/internal_stops.tsv")) else []))
          if os.path.exists(O("05_EVM/final/isoform_selection.tsv")) else "") +
+        internal_stop_note(O("05_EVM/final/internal_stops.tsv")) +
         "<h3>" + L("各阶段基因数", "Genes per stage") + "</h3>" +
         table([L("阶段", "Stage"), L("基因", "Genes"), L("转录本", "Transcripts")], prog),
         extra=source_support_html(O("05_EVM/stats/final_source_support.tsv"),

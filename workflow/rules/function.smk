@@ -34,7 +34,10 @@ rule interproscan_setup:
     params:
         script=script("06_Function", "01b_interproscan_setup"),
         ips=IPS_DIR,
-    threads: 4
+    threads: res("interproscan_setup")["threads"]
+    resources:
+        mem_mb=res("interproscan_setup")["mem_mb"],
+        runtime=res("interproscan_setup")["runtime"],
     log:
         **logs("06_Function", "01b_interproscan_setup"),
     conda:

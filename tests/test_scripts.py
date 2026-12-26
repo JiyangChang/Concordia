@@ -311,3 +311,18 @@ def test_merge_interproscan(tmp_path):
     r = run("merge_interproscan.py", "--tsv", t3, "--gff", g3, "--out-tsv", ot, "--out-gff", og)
     assert r.returncode == 0, r.stderr
     assert ot.read_text() == "" and og.read_text() == "##gff-version 3\n"
+
+
+def test_edta_raw_check(tmp_path):
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    (raw / "genome.fa.mod.LTR.raw.fa").write_text(">a\nACGT\n>b\nAC\n")
+    (raw / "genome.fa.mod.LINE.raw.fa").write_text("")
+    (raw / "genome.fa.mod.RM2.fa").write_text(">r\nAAAA\n")
+    out = tmp_path / "o.tsv"
+    r = run("edta_raw_check.py", "--raw-dir", raw, "--out", out)
+    assert r.returncode == 0, r.stderr
+    rows = {l.split("\t")[0]: l.rstrip("\n").split("\t") for l in open(out)}
+    assert rows["LTR"][2:] == ["2", "6", "ok"] and rows["LINE"][4] == "empty_WARNING"
+    assert rows["SINE"][4] == "missing" and rows["RepeatModeler"][4] == "ok"     # SINE may be empty: no warning
+    assert "LINE" in r.stderr and "RepeatModeler" not in r.stderr

@@ -15,6 +15,23 @@ English | [中文](deployment_guide.zh.md) (both versions have the same content 
 | conda environments + containers | about 25 GB | same |
 | Run time | 2–5 days (cluster, in parallel) | a few hours to 1 day |
 
+Measured peak memory (SLURM `sacct` MaxRSS) of the memory-heavy steps, as a guide for `resources` in `config.yaml`:
+
+| Step | 236 Mb plant genome (25% repeats) | 3.7 Gb seagrass genome (71% repeats) | Suggested for ~3.7 Gb |
+|---|---|---|---|
+| EDTA | 24 GB | 359 GB (TIR-Learner) | ≥ 400 GB, runtime 7–8 days |
+| RepeatMasker | 2 GB | 50 GB (final ProcessRepeats step) | 64–96 GB |
+| BRAKER4 | 98 GB | 163 GB | 200 GB |
+| EviAnn | 71 GB | 92 GB | 120 GB |
+| GeMoMa (per species) | 84 GB | 77 GB | 128 GB |
+| EVM | 2 GB | 14 GB | 32 GB |
+| StringTie | — | 27 GB | 32–40 GB |
+| hisat2_index / miniprot_index / LAI | — | 14 / 19 / 12 GB | 24 / 32 / 24 GB |
+
+Steps without an entry in `resources` use built-in defaults sized for such a large genome (or `resources.default`).
+A retry gets `resources.retry_factor` (1.5) times more memory and time, so a job that ran out of memory is not
+simply repeated; the Snakemake benchmark files underestimate memory, so the report uses `sacct` when available.
+
 Disk advice:
 - Put databases and results on a large disk; put conda environments on a local ext4/xfs file system (not NTFS or a
   network drive).
@@ -25,7 +42,7 @@ Disk advice:
 
 | Software | Purpose | Installation |
 |---|---|---|
-| Linux x86-64, **CPU with AVX2** (on every node that runs steps) | the bioconda StringTie build stops with "Illegal instruction" on older CPUs (e.g. AMD Opteron, Intel Xeon E5 v2); check with `grep -c avx2 /proc/cpuinfo` (0 = no AVX2); on a cluster exclude such nodes in the profile: `slurm_extra: "'--exclude=node[1-4]'"` | — |
+| Linux x86-64; **AVX2** on the nodes that run StringTie and GeMoMa | the bioconda builds of StringTie and of mmseqs2 (used by GeMoMa) stop with "Illegal instruction" on older CPUs (e.g. AMD Opteron, Intel Xeon E5 v2); these two steps check the CPU first and stop with a clear message. Check a node with `grep -c avx2 /proc/cpuinfo` (0 = no AVX2). On a cluster exclude such nodes **for these two steps only** (see the profile example in section 7); other steps (EDTA, RepeatMasker, InterProScan, miniprot, BUSCO, OMArk, HISAT2 ...) ran on such nodes in a test; BRAKER4, EviAnn, EVM, eggNOG were not tried there | — |
 | conda / mamba (miniforge recommended) | all bioinformatics software | https://github.com/conda-forge/miniforge |
 | Apptainer (or Singularity 3.x) | all BRAKER4 tools run in containers | see below |
 | git, wget, curl | fetching code and databases | system package manager |
@@ -121,6 +138,7 @@ chips (with the UAS driver) time out repeatedly until the disk stops responding 
 | `eggnog/` | eggNOG-mapper 5.0.2: `eggnog.db`, `eggnog_proteins.dmnd`, taxa | 12 GB | about 58 GB | `function.eggnog_data_dir` |
 | `interproscan/interproscan-5.78-109.0/` | complete InterProScan release (all member databases) | 7.0 GB | about 30–60 GB | `function.interproscan_dir` |
 | `dfam/dfam40.0.h5` | Dfam 4.0 FamDB root partition: needed by RepeatMasker 4.2 even with a custom library (EDTA); the workflow links it into the conda environment | 60 MB | 450 MB | `repeat.dfam_dir` |
+| `dfam/dfam40.curated.consensus.0.h5`, `dfam40.uncurated.consensus.0.h5` | Dfam family consensus sequences (component files): needed by RepeatModeler's classification in EDTA's LINE / RepeatModeler steps; with the root partition only those libraries stay empty **without an error** (the workflow now checks this) | 28 MB + 0.3 MB | about 150 MB | `repeat.dfam_dir` |
 | `go/go-basic.obo` | GO ontology (GO names and BP/MF/CC categories in the report) | 32 MB | — | `function.go_obo` |
 | `uniprot/uniprot_sprot.fasta` | UniProt-SwissProt: used by EviAnn (RNA data only) to decide CDSs (if not set, EviAnn uses the homolog proteins) | 90 MB | about 280 MB | `eviann.swissprot` |
 | `kegg/kegg_pathway_names.tsv` | KEGG pathway names (KEGG REST, academic use only) | small | — | `function.kegg_pathway_names` |
@@ -216,9 +234,13 @@ $SM --profile $A/profiles/local data_qc
 | Symptom | Cause and fix |
 |---|---|
 | BRAKER4 reports `apptainer: command not found` or cannot create namespaces | Apptainer is not installed, or was installed from conda on Ubuntu 24.04 (blocked by AppArmor). Install it from the PPA as in section 2 |
+| GeMoMa: mmseqs `Killed` / `Prefilter died` (OUT_OF_MEMORY) | The JVM heap leaves too little memory for mmseqs. The heap is `gemoma.jvm_fraction` (0.7) of `resources.gemoma.mem`; give GeMoMa more memory or lower the fraction |
 | GeMoMa prints its tool list and exits | `CLI` was added after the bioconda wrapper; `gemoma.cmd` should be `GeMoMa -Xmx{mem_gb}g` |
 | Snakemake log: `UserWarning: pkg_resources is deprecated ... pin to Setuptools<81` (from `stopit`) | Harmless for now: Snakemake's dependency stopit imports `pkg_resources`, which setuptools 81 deprecates and later versions remove. Pin it in the environment that runs the workflow: `conda install -n concordia -c conda-forge "setuptools<81"` |
-| StringTie: `Illegal instruction` (exit 132), "CPU lacks AVX2" | The node's CPU has no AVX2, which the bioconda StringTie build needs. Exclude such nodes (`slurm_extra: "'--exclude=...'"` in the SLURM profile) |
+| The main-process log has not changed for hours, `squeue` shows no running step job, yet the workflow has not ended | The Snakemake main process can hang (seen once with Snakemake 8.18.2 + SLURM plugin 2.6.0; cause unknown). Recover: cancel the main job, look at `.snakemake/incomplete` (outputs of jobs that were running), run `snakemake ... --unlock`, check with a dry-run that finished steps are not repeated, resubmit. `scripts/watch_snakemake.sh <log> <main job ID>` warns when this happens |
+| The log of a failed attempt was overwritten | Earlier attempts are kept: `<step>/logs/<script>.out.attempt1`, `.attempt2` ... |
+| "BRAKER4 not found: .../external/BRAKER4/Snakefile does not exist" at start-up | The code directory was cloned without `--recursive`: run `git submodule update --init` in it |
+| StringTie or GeMoMa: "CPU lacks AVX2" (or `Illegal instruction`, exit 132; GeMoMa: `mmseqs not available!`) | The node's CPU has no AVX2. Exclude such nodes for these steps with `set-resources` in the SLURM profile (example in `profiles/slurm/config.yaml`) |
 | Every step runs with only a few threads on a cluster / "--cores is 2 but steps request up to ..." | `cores` not set in the SLURM profile: Snakemake then uses the CPUs of the main job. Set `cores: 256` |
 | BRAKER4: `sort: cannot create temporary file in '<dir>'` | Older versions did not mount `$TMPDIR` into the containers; now it is mounted automatically. Otherwise add the directory to `braker4.bind` |
 | BUSCO cannot find a lineage | The lineage name does not exist (e.g. `eudicots_odb12`; the error lists similar names), or `busco_download_path` does not point to the directory containing `lineages/` |

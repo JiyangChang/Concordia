@@ -15,6 +15,22 @@
 | conda 环境 + 容器 | 约 25 GB | 同左 |
 | 运行时间 | 2–5 天（集群并行） | 数小时到 1 天 |
 
+内存需求较大的步骤实测峰值（SLURM `sacct` 的 MaxRSS），供设置 `config.yaml` 中的 `resources` 参考：
+
+| 步骤 | 236 Mb 植物基因组（重复序列 25%） | 3.7 Gb 海草基因组（重复序列 71%） | 约 3.7 Gb 时建议 |
+|---|---|---|---|
+| EDTA | 24 GB | 359 GB（TIR-Learner） | ≥ 400 GB，运行时间 7–8 天 |
+| RepeatMasker | 2 GB | 50 GB（最后的 ProcessRepeats 阶段） | 64–96 GB |
+| BRAKER4 | 98 GB | 163 GB | 200 GB |
+| EviAnn | 71 GB | 92 GB | 120 GB |
+| GeMoMa（每个物种） | 84 GB | 77 GB | 128 GB |
+| EVM | 2 GB | 14 GB | 32 GB |
+| StringTie | — | 27 GB | 32–40 GB |
+| hisat2_index / miniprot_index / LAI | — | 14 / 19 / 12 GB | 24 / 32 / 24 GB |
+
+`resources` 中没有单独设置的步骤使用按这类大基因组设定的内置默认值（或 `resources.default`）。重试时内存和运行时间乘以
+`resources.retry_factor`（1.5），内存不足失败的作业不会原样重复；Snakemake 的 benchmark 会低估内存，报告在能取得时改用 `sacct`。
+
 磁盘建议：
 - 数据库和结果放在大容量盘上；conda 环境放在本地 ext4/xfs 文件系统上（不要放在 NTFS 或网络盘）。
 - 本流程的数据库、结果和容器缓存可以放在 NTFS 盘上，已验证可执行权限和符号链接正常。
@@ -23,7 +39,7 @@
 
 | 软件 | 用途 | 安装 |
 |---|---|---|
-| Linux x86-64，**CPU 支持 AVX2**（所有运行步骤的节点） | bioconda 的 StringTie 构建在较老的 CPU（如 AMD Opteron、Intel Xeon E5 v2）上会以“Illegal instruction”退出；用 `grep -c avx2 /proc/cpuinfo` 检查（0 = 不支持）；集群上在 profile 中排除这类节点：`slurm_extra: "'--exclude=node[1-4]'"` | — |
+| Linux x86-64；运行 StringTie 和 GeMoMa 的节点需支持 **AVX2** | bioconda 的 StringTie 和 mmseqs2（GeMoMa 使用）构建在较老的 CPU（如 AMD Opteron、Intel Xeon E5 v2）上会以“Illegal instruction”退出；这两步会先检查 CPU 并给出明确提示。用 `grep -c avx2 /proc/cpuinfo` 检查节点（0 = 不支持）。集群上**只对这两步**排除这类节点（见第 7 节的 profile 示例）；其他步骤（EDTA、RepeatMasker、InterProScan、miniprot、BUSCO、OMArk、HISAT2 等）在测试中可以在这类节点上运行；BRAKER4、EviAnn、EVM、eggNOG 未在这类节点上验证 | — |
 | conda / mamba（推荐 miniforge） | 所有生物信息软件 | https://github.com/conda-forge/miniforge |
 | Apptainer（或 Singularity 3.x） | BRAKER4 的全部工具都在容器中运行 | 见下 |
 | git、wget、curl | 获取代码和数据库 | 系统包管理器 |
@@ -111,6 +127,7 @@ bash scripts/download_databases.sh /path/to/databases   # 可重复运行，断�
 | `eggnog/` | eggNOG-mapper 5.0.2：`eggnog.db`、`eggnog_proteins.dmnd`、taxa | 12 GB | 约 58 GB | `function.eggnog_data_dir` |
 | `interproscan/interproscan-5.78-109.0/` | InterProScan 完整发行版（含全部成员数据库） | 7.0 GB | 约 30–60 GB | `function.interproscan_dir` |
 | `dfam/dfam40.0.h5` | Dfam 4.0 FamDB 根分区：RepeatMasker 4.2 即使用自定义库（EDTA）也需要；流程会自动把它链接进 conda 环境 | 60 MB | 450 MB | `repeat.dfam_dir` |
+| `dfam/dfam40.curated.consensus.0.h5`、`dfam40.uncurated.consensus.0.h5` | Dfam 家族共识序列（组件文件）：EDTA 的 LINE / RepeatModeler 步骤中 RepeatModeler 分类需要；只有根分区时这两个库会**不报错地为空**（流程现在会检查） | 28 MB + 0.3 MB | 约 150 MB | `repeat.dfam_dir` |
 | `go/go-basic.obo` | GO 本体（报告中的 GO 名称和 BP/MF/CC 分类） | 32 MB | — | `function.go_obo` |
 | `uniprot/uniprot_sprot.fasta` | UniProt-SwissProt：EviAnn 只用 RNA 数据注释时用于确定 CDS（不填则 EviAnn 改用同源物种蛋白） | 90 MB | 约 280 MB | `eviann.swissprot` |
 | `kegg/kegg_pathway_names.tsv` | KEGG 通路名称（KEGG REST，仅限学术用途） | 很小 | — | `function.kegg_pathway_names` |
@@ -194,9 +211,13 @@ $SM --profile $A/profiles/local data_qc
 | 现象 | 原因与处理 |
 |---|---|
 | BRAKER4 报 `apptainer: command not found` 或无法创建命名空间 | 没有安装 Apptainer，或者在 Ubuntu 24.04 上从 conda 安装（受 AppArmor 限制）。按第 2 节用 PPA 安装 |
+| GeMoMa：mmseqs `Killed` / `Prefilter died`（OUT_OF_MEMORY） | JVM 堆给 mmseqs 留的内存太少。堆 = `resources.gemoma.mem` × `gemoma.jvm_fraction`（0.7）；增大 GeMoMa 的内存或调低该比例 |
 | GeMoMa 只打印工具列表就退出 | 在 bioconda 包装脚本后面又写了 `CLI`；`gemoma.cmd` 应为 `GeMoMa -Xmx{mem_gb}g` |
 | Snakemake 日志中有 `UserWarning: pkg_resources is deprecated ... pin to Setuptools<81`（来自 `stopit`） | 目前无害：Snakemake 的依赖 stopit 在导入 `pkg_resources`，setuptools 81 起弃用、之后的版本将移除它。在运行流程的环境中固定版本：`conda install -n concordia -c conda-forge "setuptools<81"` |
-| StringTie 报 `Illegal instruction`（退出码 132）、“CPU lacks AVX2” | 节点 CPU 不支持 AVX2，而 bioconda 的 StringTie 构建需要它。在 SLURM profile 中排除这些节点（`slurm_extra: "'--exclude=...'"`） |
+| 主进程日志好几个小时没有变化，`squeue` 里没有正在运行的步骤作业，流程却没有结束 | Snakemake 主进程可能卡住（Snakemake 8.18.2 + SLURM 插件 2.6.0 遇到过一次，原因未明）。恢复：取消主进程作业，查看 `.snakemake/incomplete`（当时正在运行的作业的输出），运行 `snakemake ... --unlock`，用 dry-run 确认已完成的步骤不会重跑，再重新提交。`scripts/watch_snakemake.sh <日志> <主进程作业号>` 会在出现这种情况时提醒 |
+| 失败那次的日志被覆盖了 | 之前各次尝试的日志会保留：`<步骤>/logs/<脚本名>.out.attempt1`、`.attempt2` …… |
+| 启动时报 “BRAKER4 not found: .../external/BRAKER4/Snakefile does not exist” | 克隆代码目录时没有加 `--recursive`：在代码目录中运行 `git submodule update --init` |
+| StringTie 或 GeMoMa 报“CPU lacks AVX2”（或 `Illegal instruction`、退出码 132；GeMoMa 为 `mmseqs not available!`） | 节点 CPU 不支持 AVX2。在 SLURM profile 中用 `set-resources` 只对这两步排除这类节点（示例见 `profiles/slurm/config.zh.yaml`） |
 | 集群上每一步都只用很少的线程 / “--cores is 2 but steps request up to ...” | SLURM profile 没有设置 `cores`，Snakemake 改用主作业的 CPU 数。设置 `cores: 256` |
 | BRAKER4 报 `sort: cannot create temporary file in '<目录>'` | 旧版本没有把 `$TMPDIR` 挂载进容器；现在会自动挂载。否则把该目录加入 `braker4.bind` |
 | BUSCO 报找不到 lineage | lineage 名称不存在（例如 `eudicots_odb12`；报错会列出相近的名称），或者 `busco_download_path` 没有指向包含 `lineages/` 的目录 |

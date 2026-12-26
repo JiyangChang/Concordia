@@ -56,14 +56,14 @@ def logs(step, name):
     return {"out": O(step, "logs", f"{name}.out"), "err": O(step, "logs", f"{name}.err")}
 
 
-def RESUME_GUARD(clean):
+def RESUME_GUARD(clean, inputs="{input}"):
     """Shell lines for tools that resume from their own intermediate files (EDTA, EviAnn, EVidenceModeler): the
     old state is kept only when the step's command and inputs (size, modification time) are unchanged since the
     last attempt, e.g. to continue after a crash; otherwise `clean` removes it first, so that changed inputs or
     parameters never reuse stale results. Run in the step's working directory."""
     return ("""
         # resume guard: reuse this tool's intermediate files only if command and inputs are unchanged
-        FP=$( (grep -v '^# Generated at' {params.script}; for f in {input}; do stat -L -c '%n %s %Y' "$f"; done) | md5sum | cut -c1-32 )
+        FP=$( (grep -v '^# Generated at' {params.script}; for f in """ + inputs + """; do stat -L -c '%n %s %Y' "$f"; done) | md5sum | cut -c1-32 )
         if [ "$(cat .resume_fingerprint 2>/dev/null)" != "$FP" ]; then
             echo "command or inputs changed since the last attempt (or first run): starting from a clean state"
             """ + clean + """
@@ -72,6 +72,20 @@ def RESUME_GUARD(clean):
             echo "command and inputs unchanged: the tool may resume from its intermediate files"
         fi
 """)
+
+
+def AVX2_CHECK(tool):
+    """Shell lines that stop with a clear message on a node whose CPU lacks AVX2 (the bioconda builds of StringTie and
+    of mmseqs2, used by GeMoMa, need it). The CPU flags are read directly: `stringtie --version` works without AVX2,
+    only the assembly then dies with "Illegal instruction", and GeMoMa just reports "mmseqs not available"."""
+    # a plain string, not a multi-line f-string: Snakemake 8.18's Snakefile parser drops lines of those (Python 3.12)
+    return """
+        if ! grep -qw avx2 /proc/cpuinfo; then
+            echo "ERROR: TOOL cannot run on $(hostname): its CPU lacks AVX2 (the bioconda build needs it)." >&2
+            echo "Exclude such nodes for this step only, with set-resources in the SLURM profile (see docs/deployment_guide.md)." >&2
+            exit 1
+        fi
+""".replace("TOOL", tool)
 
 
 def res(name):
@@ -176,9 +190,17 @@ for _r in workflow.rules:
     if _r.benchmark is None:
         _r.benchmark_modifier = _r.log_modifier          # what a benchmark: directive would set (same path modifier)
         _r.benchmark = _s.replace("/scripts/", "/logs/benchmarks/")[:-3] + ".tsv"
+    # steps without their own memory / runtime get resources.default (not only the profile's default-resources)
+    for _k in ("mem_mb", "runtime"):
+        if not isinstance(_r.resources.get(_k), int):
+            _r.resources[_k] = res("default")[_k]
     _res = {k: v for k, v in _r.resources.items() if isinstance(v, int) and k in ("_cores", "mem_mb", "runtime")}
     RESOURCE_REQUESTS[_r.name] = (_res.get("_cores", 1), _res.get("mem_mb", ""), _res.get("runtime", ""),
                                   os.path.relpath(str(_r.benchmark), OUT))
+    # a retry (restart-times) gets more memory and time: a job that ran out of memory would fail the same way again
+    for _k in ("mem_mb", "runtime"):
+        _r.resources[_k] = (lambda wildcards, attempt, _v=_r.resources[_k]:
+                            int(_v * P.retry_factor ** (attempt - 1)))
 
 
 rule resource_requests:

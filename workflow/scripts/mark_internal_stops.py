@@ -48,6 +48,9 @@ def main():
             fh.write("transcript\tnote\n" + "".join(f"{t}\tinternal stop codon(s); kept, marked internal_stop=yes\n"
                                                      for t in sorted(bad)))
     print(f"transcripts with internal stop codons: {len(bad)} (genes: {len(genes)})")
+    if bad:      # normally none: a frame-shifted model or a pseudogene; many of them point to a phase problem
+        print(f"WARNING: {len(bad)} transcript(s) of the final annotation translate with internal stop codons "
+              f"(listed in {a.report or 'the report'})", file=sys.stderr)
 
 
 if __name__ == "__main__":

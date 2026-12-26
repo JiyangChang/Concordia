@@ -13,7 +13,10 @@ GEMOMA_STRANDED = P.strandness in ("FR", "RF")
 
 
 def gemoma_cmd(res_class="gemoma"):
-    mem_gb = max(4, res(res_class)["mem_mb"] // 1000 - 2)
+    # JVM heap = gemoma.jvm_fraction (default 0.7) of the job's memory, in GiB (mem_mb is MiB): the rest is left to
+    # the mmseqs processes GeMoMaPipeline starts (heap = memory - 2 GB left them ~1 GB and they were OOM-killed)
+    frac = float(GM.get("jvm_fraction", 0.7))
+    mem_gb = max(2, int(res(res_class)["mem_mb"] * frac) // 1024)
     # the bioconda GeMoMa wrapper already inserts "CLI" (verified with gemoma 1.9); passing CLI again
     # makes GeMoMa print its tool list and exit 0 without running
     return str(GM.get("cmd", "GeMoMa -Xmx{mem_gb}g")).replace("{mem_gb}", str(mem_gb))
@@ -92,7 +95,8 @@ rule gemoma:
     conda:
         "../envs/core.yaml"
     shell:
-        SH("""
+        # GeMoMaPipeline searches with mmseqs2, whose bioconda build needs AVX2
+        SH(AVX2_CHECK("GeMoMa (mmseqs2)") + """
         {params.cmd} GeMoMaPipeline threads={threads} outdir=. \\
             GeMoMa.Score=ReAlign AnnotationFinalizer.r=NO o=true \\
             t={input.genome} s=own i={wildcards.homolog} a={input.ref_gff} g={input.ref_genome} \\
@@ -150,7 +154,10 @@ rule miniprot_index:
         O("04_Homology/miniprot/genome.mpi"),
     params:
         script=script("04_Homology", "05_miniprot_index"),
-    threads: 16
+    threads: res("miniprot_index")["threads"]
+    resources:
+        mem_mb=res("miniprot_index")["mem_mb"],
+        runtime=res("miniprot_index")["runtime"],
     log:
         **logs("04_Homology", "05_miniprot_index"),
     conda:
@@ -171,7 +178,10 @@ rule miniprot:
     params:
         script=script("04_Homology", "06_miniprot.{homolog}"),
         max_intron=P.max_intron,
-    threads: 16
+    threads: res("miniprot")["threads"]
+    resources:
+        mem_mb=res("miniprot")["mem_mb"],
+        runtime=res("miniprot")["runtime"],
     log:
         **logs("04_Homology", "06_miniprot.{homolog}"),
     conda:

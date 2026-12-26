@@ -133,6 +133,8 @@ gemoma:
   #   bioconda 包装脚本（已核实 gemoma 1.9：包装脚本会自动加上 CLI，不要再写 CLI）: "GeMoMa -Xmx{mem_gb}g"
   #   直接用 jar 包时需要写 CLI: "java -Xmx{mem_gb}g -jar /path/GeMoMa-1.9.jar CLI"
   cmd: "GeMoMa -Xmx{mem_gb}g"
+  jvm_fraction: 0.7              # JVM 堆（{mem_gb}）= resources.gemoma.mem 的这个比例；其余留给 GeMoMa 启动的 mmseqs
+                                 #   搜索（堆几乎占满内存时 mmseqs 曾因内存不足被杀）
   # GeMoMa 的 RNA 证据：ERE 从 BAM 中一次性提取内含子（帮助选对剪接位点和外显子边界）和覆盖度（计算属性
   #   tie / tpc），所有同源物种共用（04_Homology/GeMoMa/ERE/）。
   #   有短读：总是用 02_RNA/merged/sr.bam（本选项不起作用）。
@@ -243,7 +245,12 @@ function:
   kegg_pathway_names: download   # KEGG 通路名称：download = 运行时从 https://rest.kegg.jp/list/pathway 下载
                                  #   （KEGG REST 仅限学术用途）；也可填提前下载好的文件路径；null = 不显示名称
 
-# 每类任务的资源（default 用于未单独列出的任务）
+# 每个步骤的资源。所有步骤都从这里读取：先看 resources.<名称>，没有时用该步骤的内置默认值（按大基因组设定，见
+# docs/deployment_guide.zh.md），再没有时用 resources.default。下面未列出的名称还有：lai、fastp、nanoplot、
+# evm_tune_run、final_tesorter、interproscan_setup、miniprot_index、miniprot、hisat2_index、hisat2_align、
+# minimap2_align、merge_bam、stringtie、eviann_group_bam、bam_sample_stats、lr_sample_chains、sr_junctions。
+# 所需内存随基因组大小和重复序列比例增长：见 docs/deployment_guide.zh.md 中的表（例如 3.7 Gb、TE 占 71% 的基因组，
+# EDTA 约需 360 GB、BRAKER4 160 GB、EviAnn 90 GB、RepeatMasker 50 GB）。
 #   threads : 线程数（本地运行时不会超过 --cores）
 #   mem     : 内存，带单位：16G、512M、1.5T（只写数字时按 G）。与 sbatch --mem 一样按二进制计算：
 #             1G = 1024 MB，mem: 16G 与 sbatch --mem=16G 申请的内存完全相同（16384 MB）。SLURM 上单个作业不要超过
@@ -252,17 +259,18 @@ function:
 # 用途：SLURM 上分别作为 --cpus-per-task / --mem / --time 申请资源，超时或超内存的作业会被调度系统终止；
 #   本地运行时只用于调度（profile 中设了全局 mem_mb 上限时，同时运行的任务内存之和不超过上限），
 #   不会限制或终止进程，runtime 在本地不起作用。
-#   少数工具直接使用这些值：GeMoMa 的 JVM 内存 -Xmx = mem - 2 GB，Merqury(meryl) memory = mem - 4 GB，
+#   少数工具直接使用这些值：GeMoMa 的 JVM 内存 -Xmx = gemoma.jvm_fraction × mem，Merqury(meryl) memory = mem - 4 GB，
 #   BRAKER4 的 config.ini（cpus_per_task / mem_of_node / max_runtime）。
 resources:
+  retry_factor: 1.5              # 每多重试一次，内存和运行时间乘以 1.5（profile 中的 restart-times）
   default:      {threads: 8,  mem: 16G,   runtime: 12h}
-  edta:         {threads: 48, mem: 48G,   runtime: 7d}
+  edta:         {threads: 48, mem: 48G,   runtime: 7d}   # 240 Mb 基因组实测 24 GB；3.7 Gb 约 360 GB
   braker4:      {threads: 48, mem: 128G,  runtime: 3d}
   eviann:       {threads: 32, mem: 96G,   runtime: 2d}
   gemoma:       {threads: 32, mem: 64G,   runtime: 2d}
   gemoma_ere:   {threads: 1,  mem: 16G,   runtime: 12h}
   evm:          {threads: 32, mem: 8G,    runtime: 1d}
-  repeatmasker: {threads: 32, mem: 8G,    runtime: 2d}
+  repeatmasker: {threads: 32, mem: 64G,   runtime: 3d}  # 最后的 ProcessRepeats 阶段内存需求最大
   refine:       {threads: 1,  mem: 16G,   runtime: 12h}
   interproscan: {threads: 16, mem: 32G,   runtime: 1d}
   eggnog:       {threads: 32, mem: 64G,   runtime: 1d}

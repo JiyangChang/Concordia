@@ -176,9 +176,10 @@ rule evm_tune_run:
         d=f"{TUNE_DIR}/inputs",
         seg=SEG,
         ovl=OVL,
-    threads: 4
+    threads: res("evm_tune_run")["threads"]
     resources:
-        mem_mb=8000,
+        mem_mb=res("evm_tune_run")["mem_mb"],
+        runtime=res("evm_tune_run")["runtime"],
     log:
         **logs("05_EVM", "03c_evm_tune_run.{combo}"),
     conda:
@@ -365,7 +366,10 @@ rule final_tesorter:
     params:
         script=script("05_EVM", "07_final_tesorter"),
         workdir=O("05_EVM/final/work/tesorter"),
-    threads: 8
+    threads: res("final_tesorter")["threads"]
+    resources:
+        mem_mb=res("final_tesorter")["mem_mb"],
+        runtime=res("final_tesorter")["runtime"],
     log:
         **logs("05_EVM", "07_final_tesorter"),
     conda:

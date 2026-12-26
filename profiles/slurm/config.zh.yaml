@@ -11,18 +11,23 @@ cores: 256                        # 只用于限制单个作业的线程数，�
 printshellcmds: true
 rerun-incomplete: true
 latency-wait: 120                 # 共享文件系统上输出文件可能延迟出现，等待秒数
-restart-times: 1
+restart-times: 1                  # 失败后重试一次；重试时内存和运行时间乘以 resources.retry_factor（1.5）
 # 文本值要在双引号里再加单引号（"'名称'"）：Snakemake 把这里的每个值当作 Python 表达式求值，不加单引号时
 # all、max、input 这类名称会变成 Python 对象，作业随即失败。
 default-resources:
   slurm_partition: "'all'"        # 改成你所在集群的分区（两层引号都保留）
   # slurm_account: "'my_account'" # 集群要求记账账户时填写
-  # slurm_extra: "'--exclude=node[1-4]'"   # 例如排除 CPU 不支持 AVX2 的节点（StringTie 需要）
+  # 在这里写 slurm_extra: "'--exclude=...'" 会作用于所有步骤；排除不支持 AVX2 的节点请用下面的 set-resources，
+  #   只让 StringTie 和 GeMoMa 避开它们
   mem_mb: 8000                    # 单位 MB，只能写整数：这里写 mem: "8G" 会覆盖所有步骤自己的内存，
                                   #   写 mem_mb: "8G" 则 SLURM 插件无法识别（Snakemake 8.18 / 插件 2.6）
   runtime: "10h"                  # 分钟，或 "10h"、"2d" 这样的时长
-# 这些默认值只用于没有单独设置的步骤：各步骤的 threads / mem / runtime 来自 config.yaml 的 resources 段
-# （那里可以写 mem: 16G）。
+# 所有步骤的 threads / mem / runtime 都来自 config.yaml 的 resources 段（那里可以写 mem: 16G）；上面的默认值只是兜底。
+# 按步骤设置 SLURM 选项，例如让 StringTie 和 GeMoMa（需要 AVX2）避开 CPU 不支持 AVX2 的节点。请用 --exclude 排除老节点，
+# 不要用 --nodelist 列出新节点：--nodelist=a,b 会要求一个作业同时占用这两个节点。
+# set-resources:
+#   stringtie: {slurm_extra: "'--exclude=oldnode[1-4]'"}
+#   gemoma:    {slurm_extra: "'--exclude=oldnode[1-4]'"}
 # BRAKER4 以嵌套 Snakemake 运行：在 config.yaml 中设置 braker4.executor: slurm，它内部的步骤才会提交到 SLURM。
 
 # ---------- 软件环境 ----------

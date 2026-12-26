@@ -38,7 +38,10 @@ rule lai:
         workdir=f"{AQ_DIR}/lai",
         edta_dir=O("01_Repeat/EDTA"),
         mono="-mono" if AQ.get("lai_mono", False) else "",
-    threads: 8
+    threads: res("lai")["threads"]
+    resources:
+        mem_mb=res("lai")["mem_mb"],
+        runtime=res("lai")["runtime"],
     log:
         **logs("00_Data", "11_lai"),
     conda:

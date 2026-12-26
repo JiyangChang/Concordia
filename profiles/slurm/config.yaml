@@ -12,18 +12,24 @@ cores: 256                        # caps the threads of each job only; must be >
 printshellcmds: true
 rerun-incomplete: true
 latency-wait: 120                 # seconds to wait for output files (shared file systems may lag)
-restart-times: 1
+restart-times: 1                  # one retry; it gets resources.retry_factor (1.5) times more memory and time
 # Text values need single quotes inside the double quotes ("'name'"): Snakemake evaluates every value here as a
 # Python expression, so a bare name such as all, max or input becomes a Python object and the jobs fail.
 default-resources:
   slurm_partition: "'all'"        # change to a partition of your cluster (keep both quotes)
   # slurm_account: "'my_account'" # set when the cluster requires an accounting account
-  # slurm_extra: "'--exclude=node[1-4]'"   # e.g. leave out nodes whose CPU lacks AVX2 (StringTie needs it)
+  # slurm_extra: "'--exclude=...'" here would apply to every step; for nodes whose CPU lacks AVX2 use set-resources
+  #   below instead, so that only StringTie and GeMoMa avoid them
   mem_mb: 8000                    # MB, an integer: here mem: "8G" would override the memory of every step and
                                   #   mem_mb: "8G" is not understood by the SLURM plugin (Snakemake 8.18 / plugin 2.6)
   runtime: "10h"                  # minutes, or a duration such as "10h", "2d"
-# These defaults only apply to steps without their own values: threads / mem / runtime of each step come from the
-# resources section of config.yaml (where mem: 16G works).
+# Every step takes threads / mem / runtime from the resources section of config.yaml (where mem: 16G works); the
+# defaults above are only a fallback.
+# Per-step SLURM options, e.g. keep StringTie and GeMoMa (they need AVX2) off nodes whose CPU lacks it. Use --exclude
+# with the old nodes, not --nodelist with the new ones: --nodelist=a,b asks for both nodes in ONE job.
+# set-resources:
+#   stringtie: {slurm_extra: "'--exclude=oldnode[1-4]'"}
+#   gemoma:    {slurm_extra: "'--exclude=oldnode[1-4]'"}
 # BRAKER4 runs as a nested Snakemake: set braker4.executor: slurm in config.yaml so that its steps are
 # submitted to SLURM too.
 

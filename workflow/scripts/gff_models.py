@@ -46,5 +46,25 @@ def load_models(path):
     return genes, orphans
 
 
+def start_phase(feats, strand):
+    """Phase of a transcript's first CDS in transcription order (5' end): 0 for a complete start, 1 or 2 when the
+    model is 5'-incomplete (e.g. EVM models at a sequence end or built from partial evidence)."""
+    cds = [f for f in feats if f[2] == "CDS"]
+    if not cds:
+        return 0
+    first = min(cds, key=lambda f: int(f[3])) if strand != "-" else max(cds, key=lambda f: int(f[4]))
+    return int(first[7]) if first[7] in ("0", "1", "2") else 0
+
+
+def cds_phases(cds, strand, p0=0):
+    """GFF3 phase of every CDS segment ((start, end), sorted by start) given the start phase p0: the bases of the
+    transcript's coding sequence before a segment, minus p0, decide how many bases to skip to the next codon."""
+    done, phases = 0, {}
+    for a, b in (cds if strand != "-" else list(reversed(cds))):
+        phases[(a, b)] = (3 - (done - p0) % 3) % 3
+        done += b - a + 1
+    return phases
+
+
 def is_coding(gene):
     return any(f[2] == "CDS" for t in gene["tx"].values() for f in t["feats"])

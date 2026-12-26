@@ -140,6 +140,18 @@ dfam() {
     disk_ok; slow gunzip -f dfam/dfam40.0.h5.gz
 }
 
+# FamDB component files with the family consensus sequences (the root partition dfam40.0.h5 holds only the taxonomy
+# and RepeatPeps). RepeatModeler's RepeatClassifier exports them with famdb.py fasta_all: without them EDTA's LINE and
+# RepeatModeler steps end with empty libraries, without any error
+dfam_components() {
+    local b=https://www.dfam.org/releases/current/families/FamDB f
+    for f in dfam40.curated.consensus.0.h5.gz dfam40.uncurated.consensus.0.h5.gz; do
+        fetch dfam "$b/$f" "$b/$f.md5"
+        (cd dfam && md5sum -c "$f.md5")
+        disk_ok; slow gunzip -f "dfam/$f"
+    done
+}
+
 go_kegg() {
     mkdir -p go kegg
     disk_ok; wget -q -c -O go/go-basic.obo https://purl.obolibrary.org/obo/go/go-basic.obo
@@ -246,6 +258,7 @@ swissprot() {   # EviAnn protein set (eviann.swissprot) when homolog proteins ar
 }
 
 step dfam dfam
+step dfam_components dfam_components
 step go_kegg go_kegg
 step busco busco
 step compleasm compleasm

@@ -192,7 +192,10 @@ rule fastp:
         outs=lambda w, output: (f"-o {output.r1} -O {output.r2}" if P.short_sample(w.sample)["r2"]
                                 else f"-o {output.r1}"),
         se_placeholder=lambda w, output: "" if P.short_sample(w.sample)["r2"] else f": | gzip > {output.r2}  # single-end: empty R2 placeholder",
-    threads: 8
+    threads: res("fastp")["threads"]
+    resources:
+        mem_mb=res("fastp")["mem_mb"],
+        runtime=res("fastp")["runtime"],
     log:
         **logs("00_Data", "05_fastp.{sample}"),
     conda:
@@ -214,7 +217,10 @@ rule nanoplot:
         outdir=O("00_Data/qc/nanoplot/{sample}"),
         fmt=lambda w: "--fasta" if any(P.long_sample(w.sample)["reads"].endswith(x)
                                        for x in (".fa", ".fasta", ".fa.gz", ".fasta.gz")) else "--fastq",
-    threads: 4
+    threads: res("nanoplot")["threads"]
+    resources:
+        mem_mb=res("nanoplot")["mem_mb"],
+        runtime=res("nanoplot")["runtime"],
     log:
         **logs("00_Data", "06_nanoplot.{sample}"),
     conda:

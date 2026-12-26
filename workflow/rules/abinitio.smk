@@ -3,6 +3,11 @@
 
 B4 = config.get("braker4", {}) or {}
 B4_REPO = project_path(B4.get("repo", "external/BRAKER4"))
+if not os.path.exists(os.path.join(B4_REPO, "Snakefile")):
+    # an empty external/BRAKER4 (cloned without --recursive) would otherwise only fail when BRAKER4 starts - in a test
+    # after almost three weeks of other steps; checked at start-up, also in a dry-run
+    raise ConfigError(f"BRAKER4 not found: {B4_REPO}/Snakefile does not exist. The code directory was probably cloned "
+                      "without --recursive: run 'git submodule update --init' in it (or set braker4.repo)")
 B4_DIR = O("03_Ab_initio/BRAKER4")
 B4_BAM, B4_ISO = P.braker4_bams()
 B4_MODE = P.braker4_mode()

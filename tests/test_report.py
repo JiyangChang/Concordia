@@ -378,7 +378,7 @@ def test_runtime_and_resources(tmp_path):
     assert "memory near or above the request: use ≥ 39G" in sec and "fewer threads" in sec and "raise runtime" in sec
     # hisat2: two jobs matched through the wildcard pattern; memory far below the request
     assert "<td>hisat2_align</td><td>2</td><td>0:15:00</td><td>0:25:00</td>" in sec
-    assert "about 6G is enough" in sec
+    assert "is enough" not in sec                       # benchmark memory only: never suggest lower memory
     assert "运行时间与资源" in open(zh).read()
 
 
@@ -409,3 +409,45 @@ def test_omark_figure(tmp_path):
     from make_report import _omark_parts
     p = _omark_parts(cons)
     assert p["A"] == 85.0 and p["A.P"] == 5.0 and p["A.F"] == 2.0 and p["I.F"] == 0.2 and p["U"] == 11.0
+
+
+def test_resources_from_sacct(tmp_path):
+    """On SLURM: peak memory from sacct (job IDs recorded by the scripts), OOM attempts marked, lower memory only
+    suggested from sacct values."""
+    out = str(tmp_path / "res")
+    build(out)
+    bm = "s\th:m:s\tmax_rss\tmax_vms\tmax_uss\tmax_pss\tio_in\tio_out\tmean_load\tcpu_time\n"
+    w(f"{out}/01_Repeat/logs/benchmarks/02_repeatmasker.tsv", bm + "7200\t2:00:00\t32000\t1\t1\t1\t0\t0\t300\t28800\n")
+    w(f"{out}/01_Repeat/logs/benchmarks/02_repeatmasker.slurm_jobs", "101\n102\n")
+    w(f"{out}/02_RNA/logs/benchmarks/05_stringtie.SR_stringtie.tsv", bm + "3600\t1:00:00\t2100\t1\t1\t1\t0\t0\t80\t3600\n")
+    w(f"{out}/02_RNA/logs/benchmarks/05_stringtie.SR_stringtie.slurm_jobs", "201\n")
+    w(f"{out}/05_EVM/logs/benchmarks/04_evm.tsv", bm + "3600\t1:00:00\t1000\t1\t1\t1\t0\t0\t80\t3600\n")
+    w(f"{out}/05_EVM/logs/benchmarks/04_evm.slurm_jobs", "301\n")
+    req = f"{out}/07_Report/resource_requests.tsv"
+    w(req, "rule\tthreads\tmem_mb\truntime_min\tbenchmark\n"
+           "repeatmasker\t32\t32768\t4320\t01_Repeat/logs/benchmarks/02_repeatmasker.tsv\n"
+           "stringtie\t8\t8192\t1440\t02_RNA/logs/benchmarks/05_stringtie.{tx_source}.tsv\n"
+           "evm\t32\t65536\t1440\t05_EVM/logs/benchmarks/04_evm.tsv\n")
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "sacct").write_text("#!/bin/sh\ncat <<'EOF'\n"
+                                "101|FAILED|  |32768M\n101.batch|OUT_OF_MEMORY|33554432K|\n"
+                                "102|COMPLETED||204800M\n102.batch|COMPLETED|52518292K|\n"
+                                "201|COMPLETED||8192M\n201.batch|COMPLETED|28048612K|\n"
+                                "301|COMPLETED||65536M\n301.batch|COMPLETED|2048000K|\nEOF\n")
+    os.chmod(fake / "sacct", 0o755)
+    en, zh = str(tmp_path / "en.html"), str(tmp_path / "zh.html")
+    env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}")
+    r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "make_report.py"), "--outdir", out, "--prefix", "AB",
+                        "--braker4-mode", "dual", "--eviann-tag", "x", "--config", f"{out}/cfg.yaml",
+                        "--requests", req, "--out-zh", zh, "--out-en", en], capture_output=True, text=True, env=env)
+    assert r.returncode == 0, r.stderr
+    sec = open(en).read()
+    sec = sec[sec.index("<section id='resources'>"):]
+    rm = re.findall(r"<tr><td>repeatmasker</td>.*?</tr>", sec)[0]
+    assert "<td>50.1</td><td>sacct</td>" in rm                       # successful attempt, not the benchmark 31 GB
+    assert "1 attempt(s) ran out of memory (at 32.0 GB)" in rm and "is enough" not in rm
+    st = re.findall(r"<tr><td>stringtie</td>.*?</tr>", sec)[0]
+    assert "<td>26.7</td><td>sacct</td>" in st and "memory near or above the request: use ≥ 35G" in st
+    ev = re.findall(r"<tr><td>evm</td>.*?</tr>", sec)[0]
+    assert "about 3G is enough" in ev                                 # lower memory only from sacct

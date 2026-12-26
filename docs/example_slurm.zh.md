@@ -109,7 +109,7 @@ resources:
   gemoma:       {threads: 24, mem: 48G,   runtime: 2d}  # 每个同源物种一个作业，可并行
   gemoma_ere:   {threads: 1,  mem: 16G,   runtime: 12h}  # GeMoMa 的 RNA 证据提取，只运行一次
   evm:          {threads: 32, mem: 8G,    runtime: 1d}
-  repeatmasker: {threads: 32, mem: 8G,    runtime: 2d}
+  repeatmasker: {threads: 32, mem: 64G,   runtime: 3d}
   interproscan: {threads: 16, mem: 32G,   runtime: 1d}  # function.chunks 个作业并行
   eggnog:       {threads: 32, mem: 64G,   runtime: 1d}
   busco:        {threads: 16, mem: 32G,   runtime: 12h}

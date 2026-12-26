@@ -75,6 +75,12 @@ def SH(cmd, env=None, versions=None, workdir=None):
         "echo \"[end] $(date \"+%Y-%m-%d %H:%M:%S\")\"",
         HEREDOC,
         "chmod +x {params.script}",
+        # keep the logs of an earlier attempt (e.g. the run that failed before a retry): .out / .err -> .attempt<N>
+        "for f in {log.out} {log.err}; do if [ -s \"$f\" ]; then n=1; while [ -e \"$f.attempt$n\" ]; do n=$((n+1)); done; "
+        "mv \"$f\" \"$f.attempt$n\"; fi; done",
+        # on SLURM, record the job ID of every attempt next to the benchmark: the report reads MaxRSS / State with sacct
+        "if [ -n \"${{SLURM_JOB_ID:-}}\" ]; then mkdir -p \"$(dirname {log.out})/benchmarks\"; "
+        "echo \"$SLURM_JOB_ID\" >> \"$(dirname {log.out})/benchmarks/$(basename {params.script} .sh).slurm_jobs\"; fi",
         "bash {params.script} > {log.out} 2> {log.err}",
     ]
     return "\n".join(lines) + "\n"
