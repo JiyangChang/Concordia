@@ -14,6 +14,7 @@ rule report:
         [O("02_RNA/qc/alignment_summary.tsv"), O("02_RNA/qc/merged_bam_summary.tsv"),
          O("02_RNA/EviAnn/stats/eviann_stats.tsv")] if HAS_RNA else [],
         [O("02_RNA/qc/long_read_weights.tsv")] if P.has_long else [],
+        expand(O("02_RNA/qc/{sample}.strandness.tsv"), sample=P.short_names),
         O("03_Ab_initio/stats/braker4_stats.tsv"),
         O("03_Ab_initio/stats/braker4_support.tsv"),
         O("04_Homology/stats/gemoma_stats.tsv"),
@@ -37,6 +38,8 @@ rule report:
         O("06_Function/merged/function_stats.tsv"),
         rules.function_stats.output,
         O("07_Report/resource_requests.tsv"),
+        O("05_EVM/qc/contamination_by_sequence.tsv"),
+        O("05_EVM/stats/busco_refine_change.tsv"),
     output:
         zh=O("07_Report/annotation_report_zh.html"),
         en=O("07_Report/annotation_report_en.html"),
@@ -50,6 +53,7 @@ rule report:
         homologs=" ".join(HOMOLOG_NAMES),
         no_rna="" if HAS_RNA else "--no-rna",
         requests=O("07_Report/resource_requests.tsv"),
+        contam_warn=float((config.get("qc") or {}).get("contamination_warn", 2)),
     log:
         **logs("07_Report", "01_report"),
     conda:
@@ -58,5 +62,6 @@ rule report:
         SH(PY("make_report.py") + """ --outdir {params.out} --prefix """ + PREFIX + """ \\
             --braker4-mode {params.mode} --eviann-tag '{params.tag}' --config {params.config} \
             --eviann-proteins {params.eviann_proteins} --homologs {params.homologs} {params.no_rna} \\
-            --requests {params.requests} --out-zh {output.zh} --out-en {output.en}
+            --requests {params.requests} --contamination-warn {params.contam_warn} \\
+            --out-zh {output.zh} --out-en {output.en}
         """, env="core")

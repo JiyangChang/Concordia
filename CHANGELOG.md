@@ -2,6 +2,54 @@
 
 English | [中文](CHANGELOG.zh.md) (both versions have the same content - keep them in sync when editing)
 
+## Unreleased (planned v0.2.0)
+
+Fixes from a whole-genome test on a SLURM cluster: a 3.7 Gb seagrass genome with 71% repeats, short reads only.
+
+### Result errors fixed
+
+- **CDS phase of 5'-incomplete models:** the refinement and the final renaming recomputed every transcript's CDS
+  phases from 0, which shifted the reading frame of EVM models with an incomplete 5' end (493 proteins with internal
+  stops in the test). The start phase is now kept. The report and log warn about transcripts with internal stops.
+- **Empty LINE / RepeatModeler libraries:** the Dfam root partition alone lacks the family consensus sequences that
+  RepeatModeler's classification needs inside EDTA, which then continued with empty LINE and RepeatModeler libraries
+  without an error. The download script now fetches the consensus component files (step `dfam_components`), the FamDB
+  check requires consensus sequences, and EDTA's raw libraries are checked (`01_Repeat/stats/edta_raw_library.tsv`,
+  warning in the report).
+- **No RNA-seq:** BRAKER4's `*_rnaseq` support columns (filled from protein hints in EP mode) are no longer taken as
+  RNA evidence.
+
+### Results checked better
+
+- **Contamination:** the report warns when OMArk classifies more than `qc.contamination_warn` (2%) of the final
+  proteins as contamination and lists suspected sequences (length, GC, gene density; report only).
+- **Short reads only:** refinement rules R3 / R4 replace an EVM model only when the EviAnn CDS is at least
+  `refine.sr_replace_min_cds_fraction` (0.9) of it and the EVM model has no full-length protein support
+  (`refine.sr_replace_protein_guard`). The report breaks the BUSCO change of the refinement down by rule.
+- **Strandness:** inferred for every short-read sample from splice-site motifs; the report warns when it disagrees
+  with the sample table.
+
+### Resources and clusters
+
+- Every step reads threads / memory / runtime from `resources` in `config.yaml` (built-in defaults for 17 more steps,
+  `resources.default` for the rest); retries get `resources.retry_factor` (1.5) times more memory and time.
+- Resource table by genome size in the deployment guide; RepeatMasker default 64G.
+- GeMoMa's JVM heap is `gemoma.jvm_fraction` (0.7) of its memory (was memory - 2 GB, leaving mmseqs no room).
+- The report takes peak memory and out-of-memory attempts from SLURM `sacct` (job IDs recorded by every step) and no
+  longer suggests lower memory from benchmark values, which underestimate.
+- StringTie and GeMoMa (mmseqs2) check the AVX2 CPU flag; old nodes are excluded per step (`set-resources`).
+- Start-up check for the BRAKER4 submodule; logs of earlier attempts kept as `.attempt<N>`;
+  `scripts/watch_snakemake.sh` warns when the main process seems stuck.
+
+### Updating an existing analysis
+
+- Many rules changed, so Snakemake would re-run most steps because their code changed. To re-run only what the fixes
+  require: `--rerun-triggers mtime input --forcerun refine` (refinement, final result, functional annotation and
+  report; GeMoMa, EDTA, BRAKER4 etc. are kept).
+- If `01_Repeat/stats/edta_raw_library.tsv` (or the report) shows empty LINE / RepeatModeler libraries: add the Dfam
+  component files (`scripts/download_databases.sh`, step `dfam_components`) and re-run EDTA (`--forcerun edta`;
+  days for a large genome).
+
 ## v0.1.0 (2026-11-20)
 
 First release.

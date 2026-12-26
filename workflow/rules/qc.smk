@@ -151,3 +151,46 @@ rule reference_compare:
         SH(PY("reference_compare.py") + """ --reference {input.ref} --seqid-map {input.map} {params.sets} \\
             --out {output}
         """)
+
+
+rule contamination_summary:
+    """OMArk's likely contaminants of the final annotation per sequence (length, GC, gene density): contaminating
+    scaffolds stand out; shown in the report, which warns above qc.contamination_warn %. Report only."""
+    input:
+        omark=O(QC_DIRS["final"], "omark/omark.sum"),
+        gff=FINAL_GFF,
+        genome=GENOME_RAW,
+    output:
+        O("05_EVM/qc/contamination_by_sequence.tsv"),
+    params:
+        script=script("05_EVM", "qc_04_contamination_summary"),
+        ump=O(QC_DIRS["final"], "omark/result/proteins.ump"),
+    log:
+        **logs("05_EVM", "qc_04_contamination_summary"),
+    shell:
+        SH(PY("contamination_summary.py") + """ --ump {params.ump} --gff {input.gff} --genome {input.genome} \\
+            --out {output}
+        """)
+
+
+rule busco_refine_change:
+    """BUSCOs lost / gained from EVM to refine, by the refinement rule of the locus (shown in the report)."""
+    input:
+        evm=[O(QC_DIRS["evm"], "busco", lin, "short_summary.txt") for lin in P.busco_lineages],
+        refine=[O(QC_DIRS["refine"], "busco", lin, "short_summary.txt") for lin in P.busco_lineages],
+        evm_gff=QC_GFF["evm"],
+        refine_gff=QC_GFF["refine"],
+        decisions=O("05_EVM/refine/refine_decisions.tsv"),
+    output:
+        O("05_EVM/stats/busco_refine_change.tsv"),
+    params:
+        script=script("05_EVM", "qc_05_busco_refine_change"),
+        pairs=" ".join(f"--pair {lin}={O(QC_DIRS['evm'], 'busco', lin, f'run_{lin}', 'full_table.tsv')},"
+                       f"{O(QC_DIRS['refine'], 'busco', lin, f'run_{lin}', 'full_table.tsv')}" for lin in P.busco_lineages),
+    log:
+        **logs("05_EVM", "qc_05_busco_refine_change"),
+    shell:
+        SH(PY("busco_refine_change.py") + """ {params.pairs} --evm-gff {input.evm_gff} --refine-gff {input.refine_gff} \\
+            --decisions {input.decisions} --out {output}
+        cat {output}
+        """)

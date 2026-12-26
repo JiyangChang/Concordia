@@ -500,6 +500,12 @@ def main():
     ap.add_argument("--min-sr-junction", type=int, default=3)
     ap.add_argument("--sr-min-junction-ratio", type=float, default=0.1)
     ap.add_argument("--sr-stringtie-min-cov", type=float, default=3.0)
+    ap.add_argument("--sr-replace-min-cds-fraction", type=float, default=0.9,
+                    help="short reads only: R3 / R4 replace EVM only when the EviAnn CDS is at least this fraction of "
+                         "the EVM CDS (0 = off)")
+    ap.add_argument("--sr-replace-protein-guard", default="true", choices=["true", "false"],
+                    help="short reads only: R3 / R4 never replace an EVM model whose CDS intron chain is identical to a "
+                         "protein alignment (miniprot / GeMoMa; single exon: reciprocal overlap >= 0.9)")
     ap.add_argument("--single-exon-overlap", type=float, default=0.5)
     ap.add_argument("--import-utr-isoforms", choices=["true", "false"], default="true")
     ap.add_argument("--remove-unsupported-evm", choices=["true", "false"], default="false")
@@ -520,6 +526,49 @@ def main():
     st_ix = gff_index(a.stringtie, {"exon"})
     prot_ix = Index([((c[0], c[6]), int(c[3]), int(c[4])) for p in a.proteins if os.path.exists(p)
                      for c in read_gff(p) if c[2] == "CDS"])
+    # full-length protein support of a model: its CDS intron chain is identical to one of a protein alignment
+    # (single-exon models: a single-CDS alignment with reciprocal overlap >= 0.9)
+    prot_cds = defaultdict(list)
+    for p in a.proteins:
+        if os.path.exists(p):
+            for c in read_gff(p):
+                if c[2] == "CDS":
+                    par = parse_attrs(c[8]).get("Parent") or parse_attrs(c[8]).get("ID", "")
+                    prot_cds[(p, par, c[0], c[6])].append((int(c[3]), int(c[4])))
+    prot_chains, prot_single = set(), defaultdict(list)
+    for (_, _, seqid, strand), segs in prot_cds.items():
+        segs = sorted(segs)
+        if len(segs) > 1:
+            prot_chains.add((seqid, strand, tuple((x[1] + 1, y[0] - 1) for x, y in zip(segs, segs[1:]))))
+        else:
+            prot_single[(seqid, strand)].append(segs[0])
+    del prot_cds
+
+    def full_protein_support(g):
+        for t in g.txs:
+            if len(t.cds) > 1 and (g.seqid, g.strand, t.cds_introns) in prot_chains:
+                return True
+            if len(t.cds) == 1:
+                s0, e0 = t.cds[0]
+                for s1, e1 in prot_single.get((g.seqid, g.strand), ()):
+                    ov = min(e0, e1) - max(s0, s1) + 1
+                    if ov > 0 and ov >= 0.9 * (e0 - s0 + 1) and ov >= 0.9 * (e1 - s1 + 1):
+                        return True
+        return False
+
+    short_mode = getattr(sup, "kind", "").startswith("short")
+
+    def sr_guard(evm_genes, eviann_cds_aa):
+        """None if the replacement may go ahead, else the reason to keep EVM (short reads only, I-14: EviAnn models
+        assembled from the same short reads always look 'supported' but are often truncated)."""
+        if not short_mode:
+            return None
+        if a.sr_replace_protein_guard == "true" and any(full_protein_support(g) for g in evm_genes):
+            return "short-read guard: EVM model has full-length protein support"
+        evm_aa = sum(max(t.cds_aa for t in g.txs) for g in evm_genes)
+        if a.sr_replace_min_cds_fraction > 0 and evm_aa and eviann_cds_aa < a.sr_replace_min_cds_fraction * evm_aa:
+            return f"short-read guard: EviAnn CDS {eviann_cds_aa} aa < {a.sr_replace_min_cds_fraction:g} x EVM {evm_aa} aa"
+        return None
     te_ix = gff_index(a.te_gff, None, stranded=False,
                       skip={"repeat_region", "long_terminal_repeat", "target_site_duplication"})
     b4_ix, b4_note = braker4_index(a.braker4_gff, a.braker4_support)
@@ -639,7 +688,11 @@ def main():
                 rule = "R3"
                 good = good_eviann_txs(gv)
                 sup_txs = [t for t in good if supported(t) >= min_sup]
-                if sup_txs and evm_sup < min_sup:
+                guard = sr_guard([ge], max(t.cds_aa for t in sup_txs)) if sup_txs and evm_sup < min_sup else None
+                if sup_txs and evm_sup < min_sup and guard:
+                    action, note = "keep_evm", guard
+                    keep_evm(ge, rule)
+                elif sup_txs and evm_sup < min_sup:
                     action = "replace_with_eviann"
                     add_eviann(gv, rule, good)
                 elif sup_txs:
@@ -659,7 +712,12 @@ def main():
             vs = sorted(V, key=lambda g: g.span[0])
             linked = sum(sup.links(ge.seqid, x.span, y.span) for x, y in zip(vs, vs[1:]))
             evidence = f"linking_reads={linked}"
-            if each and linked == 0:
+            guard = (sr_guard([ge], sum(max((t.cds_aa for t in gd), default=0) for gd in goods))
+                     if each and linked == 0 else None)
+            if each and linked == 0 and guard:
+                action, note = "keep_evm", guard
+                keep_evm(ge, rule)
+            elif each and linked == 0:
                 action = "replace_with_eviann"
                 for g, gd in zip(V, goods):
                     add_eviann(g, rule, gd)
@@ -676,7 +734,12 @@ def main():
             good = good_eviann_txs(gv)
             spanning = [t for t in good if supported(t) >= min_sup
                         and all(overlap_bp(merge(t.cds), g.cds_union) > 0 for g in E)]
-            if spanning:
+            guard = sr_guard(E, max(t.cds_aa for t in spanning)) if spanning else None
+            if spanning and guard:
+                action, note = "keep_evm", guard
+                for g in E:
+                    keep_evm(g, rule)
+            elif spanning:
                 action = "replace_with_eviann"
                 add_eviann(gv, rule, good)
             else:

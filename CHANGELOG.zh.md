@@ -2,6 +2,44 @@
 
 [English](CHANGELOG.md) | 中文（中英文两版内容相同，修改时请同步）
 
+## 未发布（计划为 v0.2.0）
+
+来自 SLURM 集群上一次全基因组测试的修复：3.7 Gb 的海草基因组，重复序列占 71%，只有短读。
+
+### 修复的结果错误
+
+- **5′ 端不完整模型的 CDS phase：** 修正步骤和最终重命名把每个转录本的 CDS phase 都从 0 重新计算，5′ 端不完整的 EVM 模型
+  因此读框错位（测试中 493 个蛋白含内部终止）。现在保留起始 phase；报告和日志会对含内部终止的转录本给出警告。
+- **LINE / RepeatModeler 库为空：** 只有 Dfam 根分区时缺少家族共识序列，EDTA 内部 RepeatModeler 的分类步骤失败，EDTA 却不报错，
+  继续以空的 LINE 和 RepeatModeler 库运行。下载脚本现在会下载共识序列组件文件（`dfam_components` 步骤），FamDB 检查要求能导出
+  共识序列，并检查 EDTA 的原始库（`01_Repeat/stats/edta_raw_library.tsv`，报告中警告）。
+- **无 RNA-seq：** BRAKER4 的 `*_rnaseq` 支持列（EP 模式下来自蛋白 hints）不再被当作 RNA 证据。
+
+### 结果检查更完善
+
+- **污染：** OMArk 把最终蛋白中超过 `qc.contamination_warn`（2%）判为污染时，报告给出警告并列出疑似污染的序列（长度、GC、
+  基因密度；只报告）。
+- **只有短读：** 修正规则 R3 / R4 只在 EviAnn 的 CDS 不短于 EVM 的 `refine.sr_replace_min_cds_fraction`（0.9）、且 EVM 模型
+  没有全长蛋白支持（`refine.sr_replace_protein_guard`）时才替换 EVM。报告按规则列出修正前后的 BUSCO 变化。
+- **链特异性：** 由剪接位点序列推断每个短读样本的链特异性，与样本表不一致时报告中警告。
+
+### 资源与集群
+
+- 所有步骤都从 `config.yaml` 的 `resources` 读取线程 / 内存 / 运行时间（另有 17 个步骤的内置默认值，其余用 `resources.default`）；
+  重试时内存和运行时间乘以 `resources.retry_factor`（1.5）。
+- 部署指南加入按基因组大小的资源参考表；RepeatMasker 默认 64G。
+- GeMoMa 的 JVM 堆为其内存的 `gemoma.jvm_fraction`（0.7）（原来是内存 − 2 GB，mmseqs 几乎没有内存可用）。
+- 报告从 SLURM 的 `sacct` 读取峰值内存和内存不足的尝试（每一步都记录作业号），不再根据会低估的 benchmark 建议调低内存。
+- StringTie 和 GeMoMa（mmseqs2）检查 CPU 的 AVX2 标志；老节点按步骤排除（`set-resources`）。
+- 启动时检查 BRAKER4 子模块；之前各次尝试的日志保存为 `.attempt<N>`；`scripts/watch_snakemake.sh` 在主进程疑似卡住时提醒。
+
+### 已有分析的更新
+
+- 很多规则有改动，Snakemake 会因代码变化重跑大部分步骤。只重跑这些修复需要的部分：`--rerun-triggers mtime input --forcerun refine`
+  （修正、最终结果、功能注释和报告；GeMoMa、EDTA、BRAKER4 等保留）。
+- 如果 `01_Repeat/stats/edta_raw_library.tsv`（或报告）显示 LINE / RepeatModeler 库为空：补充 Dfam 组件文件
+  （`scripts/download_databases.sh` 的 `dfam_components` 步骤），重跑 EDTA（`--forcerun edta`；大基因组需要几天）。
+
 ## v0.1.0（2026-11-20）
 
 首个发布版本。

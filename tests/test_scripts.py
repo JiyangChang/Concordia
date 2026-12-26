@@ -326,3 +326,82 @@ def test_edta_raw_check(tmp_path):
     assert rows["LTR"][2:] == ["2", "6", "ok"] and rows["LINE"][4] == "empty_WARNING"
     assert rows["SINE"][4] == "missing" and rows["RepeatModeler"][4] == "ok"     # SINE may be empty: no warning
     assert "LINE" in r.stderr and "RepeatModeler" not in r.stderr
+
+
+def test_contamination_summary(tmp_path):
+    gff = ""
+    for seq, n in (("chr1", 4), ("bact1", 4)):
+        for i in range(1, n + 1):
+            g = f"{seq}g{i}"
+            gff += (f"{seq}\tx\tgene\t{i * 100}\t{i * 100 + 50}\t.\t+\t.\tID={g}\n"
+                    f"{seq}\tx\tmRNA\t{i * 100}\t{i * 100 + 50}\t.\t+\t.\tID={g}.1;Parent={g}\n")
+    (tmp_path / "f.gff3").write_text(gff)
+    (tmp_path / "g.fa").write_text(">chr1 plant\n" + "AT" * 500 + "\n>bact1\n" + "GCGCA" * 200 + "\n>empty\nACGT\n")
+    (tmp_path / "p.ump").write_text(">Consistent_Full\nchr1g1.1\nchr1g2.1\n>Contamination_Full\nbact1g1.1\nbact1g2.1\n"
+                                    "bact1g3.1\n>Contamination_Partial\nchr1g4.1\n>Unknown\nbact1g4.1\n")
+    out = tmp_path / "o.tsv"
+    r = run("contamination_summary.py", "--ump", tmp_path / "p.ump", "--gff", tmp_path / "f.gff3",
+            "--genome", tmp_path / "g.fa", "--out", out)
+    assert r.returncode == 0, r.stderr
+    rows = {l.split("\t")[0]: l.rstrip("\n").split("\t") for l in open(out) if not l.startswith("#")}
+    assert rows["bact1"][2:] == ["80.0", "4", "3", "75.0", "4000.0", "yes"]      # GC 80%, 3 of 4 contaminants
+    assert rows["chr1"][4:6] == ["1", "25.0"] and rows["chr1"][-1] == "no"
+    assert "empty" not in rows                                                   # no genes: not listed
+    assert open(out).read().splitlines()[2].startswith("bact1")                  # suspected first
+
+
+def test_busco_refine_change(tmp_path):
+    hdr = "# BUSCO\n# Busco id\tStatus\tSequence\n"
+    (tmp_path / "e.tsv").write_text(hdr + "b1\tComplete\tevm.model.1\nb2\tComplete\tevm.model.2\nb3\tMissing\n"
+                                          "b4\tDuplicated\tevm.model.4\nb4\tDuplicated\tevm.model.5\n")
+    (tmp_path / "r.tsv").write_text(hdr + "b1\tFragmented\tEviAnn.v1.t1\nb2\tComplete\tevm.model.2\n"
+                                          "b3\tComplete\tEviAnn.v3.t1\nb4\tComplete\tevm.model.4\n")
+    (tmp_path / "e.gff3").write_text("".join(f"c\tEVM\tmRNA\t1\t9\t.\t+\t.\tID=evm.model.{i};Parent=evm.TU.{i}\n"
+                                             for i in (1, 2, 4, 5)))
+    (tmp_path / "r.gff3").write_text("c\tx\tmRNA\t1\t9\t.\t+\t.\tID=EviAnn.v1.t1;Parent=EviAnn.v1\n"
+                                     "c\tx\tmRNA\t1\t9\t.\t+\t.\tID=EviAnn.v3.t1;Parent=EviAnn.v3\n"
+                                     "c\tx\tmRNA\t1\t9\t.\t+\t.\tID=evm.model.2;Parent=evm.TU.2\n")
+    (tmp_path / "d.tsv").write_text("# x\nlocus\tseqid\tstart\tend\tstrand\tevm_genes\teviann_genes\trule\taction\n"
+                                    "L1\tc\t1\t9\t+\tevm.TU.1\tv1\tR3\treplace_with_eviann\n"
+                                    "L2\tc\t1\t9\t+\tevm.TU.2\tv2\tR1\tmerge_utr+2_isoforms\n"
+                                    "L3\tc\t1\t9\t+\t-\tv3\tR2\tadd_eviann\n")
+    out = tmp_path / "o.tsv"
+    r = run("busco_refine_change.py", "--pair", f"lin={tmp_path / 'e.tsv'},{tmp_path / 'r.tsv'}",
+            "--evm-gff", tmp_path / "e.gff3", "--refine-gff", tmp_path / "r.gff3", "--decisions", tmp_path / "d.tsv",
+            "--out", out)
+    assert r.returncode == 0, r.stderr
+    rows = [l.rstrip("\n").split("\t") for l in open(out)][1:]
+    assert rows == [["lin", "lost", "R3", "replace_with_eviann", "1"], ["lin", "gained", "R2", "add_eviann", "1"]]
+
+
+@pytest.mark.skipif(not __import__("shutil").which("samtools"), reason="needs samtools")
+def test_infer_strandness(tmp_path):
+    # chr1: intron 101-200 with GT..AG (+ strand transcript); chr2: intron 101-200 with CT..AC (- strand transcript)
+    s1 = "A" * 100 + "GT" + "C" * 96 + "AG" + "A" * 100
+    s2 = "A" * 100 + "CT" + "C" * 96 + "AC" + "A" * 100
+    (tmp_path / "g.fa").write_text(f">chr1\n{s1}\n>chr2\n{s2}\n")
+    hdr = "@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:chr1\tLN:300\n@SQ\tSN:chr2\tLN:300\n"
+
+    def sam(sense_frac, n=400):
+        rows = []
+        for k in range(n):
+            chrom = "chr1" if k % 2 else "chr2"
+            tx_plus = chrom == "chr1"
+            sense = k < sense_frac * n
+            r1_plus = tx_plus if sense else not tx_plus
+            if k % 4 < 2:      # read 1
+                flag = 64 + 1 + (0 if r1_plus else 16)
+            else:              # read 2 aligned on the opposite strand of read 1
+                flag = 128 + 1 + (16 if r1_plus else 0)
+            rows.append(f"r{k}\t{flag}\t{chrom}\t91\t60\t10M100N10M\t*\t0\t0\t{'A' * 20}\t{'I' * 20}")
+        return hdr + "\n".join(rows) + "\n"
+
+    for frac, want in ((1.0, "FR"), (0.0, "RF"), (0.5, "unstranded")):
+        (tmp_path / "a.sam").write_text(sam(frac))
+        subprocess.run(["samtools", "view", "-b", "-o", str(tmp_path / "a.bam"), str(tmp_path / "a.sam")], check=True)
+        out = tmp_path / "o.tsv"
+        r = run("infer_strandness.py", "--bam", tmp_path / "a.bam", "--genome", tmp_path / "g.fa", "--sample", "s",
+                "--declared", "RF", "--out", out)
+        assert r.returncode == 0, r.stderr
+        f = open(out).read().splitlines()[1].split("\t")
+        assert f[3] == want and f[5] == ("yes" if want == "RF" else "no"), (frac, f)

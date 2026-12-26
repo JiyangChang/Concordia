@@ -319,6 +319,8 @@ rule refine:
         se_ov=RF.get("single_exon_overlap", 0.5),
         sr_ratio=RF.get("sr_min_junction_ratio", 0.1),
         sr_cov=RF.get("sr_stringtie_min_cov", 3),
+        sr_frac=RF.get("sr_replace_min_cds_fraction", 0.9),
+        sr_prot="true" if RF.get("sr_replace_protein_guard", True) else "false",
         imp="true" if RF.get("import_utr_isoforms", True) else "false",
         rm="true" if RF.get("remove_unsupported_evm", False) else "false",
     resources:
@@ -332,6 +334,7 @@ rule refine:
             --min-cds-aa {params.min_aa} --max-te-overlap {params.max_te} --min-lr-support {params.min_lr} \
             --min-sr-junction {params.min_sr} --single-exon-overlap {params.se_ov} \
             --sr-min-junction-ratio {params.sr_ratio} --sr-stringtie-min-cov {params.sr_cov} \
+            --sr-replace-min-cds-fraction {params.sr_frac} --sr-replace-protein-guard {params.sr_prot} \
             --import-utr-isoforms {params.imp} --remove-unsupported-evm {params.rm} \
             --out {output.gff} --decisions {output.decisions}
         grep -v '^#' {output.decisions} | cut -f 8,9 | sort | uniq -c | sort -k1,1nr

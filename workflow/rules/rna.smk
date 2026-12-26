@@ -55,6 +55,28 @@ rule hisat2_align:
         """, env="core")
 
 
+rule infer_strandness:
+    """Library strandness inferred from the splice-site motifs of spliced reads, compared with the sample table
+    (the report warns on a mismatch)."""
+    input:
+        bam=O("02_RNA/align_short/{sample}.bam"),
+        genome=GENOME,
+        fai=GENOME + ".fai",
+    output:
+        O("02_RNA/qc/{sample}.strandness.tsv"),
+    params:
+        script=script("02_RNA", "02b_infer_strandness.{sample}"),
+        declared=lambda w: P.short_sample(w.sample)["strandness"],
+    log:
+        **logs("02_RNA", "02b_infer_strandness.{sample}"),
+    conda:
+        "../envs/core.yaml"
+    shell:
+        SH(PY("infer_strandness.py") + """ --bam {input.bam} --genome {input.genome} --sample {wildcards.sample} \
+            --declared {params.declared} --out {output}
+        """, env="core")
+
+
 rule minimap2_align:
     input:
         genome=GENOME,

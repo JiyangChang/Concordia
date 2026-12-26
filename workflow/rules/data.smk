@@ -57,6 +57,24 @@ rule rename_seqids:
         """)
 
 
+rule genome_fai:
+    """samtools index of the internal genome (used e.g. to read splice-site motifs)."""
+    input:
+        GENOME,
+    output:
+        GENOME + ".fai",
+    params:
+        script=script("00_Data", "02b_genome_fai"),
+    log:
+        **logs("00_Data", "02b_genome_fai"),
+    conda:
+        "../envs/core.yaml"
+    shell:
+        SH("""
+        samtools faidx {input}
+        """, env="core")
+
+
 rule genome_stats:
     input:
         GENOME,

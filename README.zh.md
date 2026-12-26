@@ -22,7 +22,7 @@ Concordia（拉丁语"一致"）把 RNA、从头预测和同源投射三类证�
 |---|---|---|
 | `00_Data` | 输入汇集（可按 OrthoDB 阶元抽取 BRAKER4 用的蛋白子集，`orthodb_subset`；未改动的输入用软链接，不复制：基因组、单个同源蛋白/CDS 文件、只用 OrthoDB 时的蛋白库）；序列名超过 13 个字符时统一重命名；同源注释只保留蛋白编码基因；组装质量评估（连续性、BUSCO、端粒、LAI（EDTA 完成后计算），可选 Merqury / FCS-GX）；RNA 原始数据质控 | seqkit, BUSCO, tidk, fastp, NanoPlot |
 | `01_Repeat` | TE 库构建与软屏蔽；TE 组成、Kimura 景观、LTR 插入时间统计 | EDTA, RepeatMasker |
-| `02_RNA` | 短读和长读比对、合并 BAM、StringTie 组装、长读内含子链；EviAnn 注释（只用 RNA 数据；CDS 判定用 SwissProt，未配置时退回同源蛋白） | HISAT2, minimap2, samtools, StringTie2, EviAnn |
+| `02_RNA` | 短读和长读比对、合并 BAM、StringTie 组装、长读内含子链、推断每个短读样本的链特异性并与样本表核对；EviAnn 注释（只用 RNA 数据；CDS 判定用 SwissProt，未配置时退回同源蛋白） | HISAT2, minimap2, samtools, StringTie2, EviAnn |
 | `03_Ab_initio` | BRAKER4（嵌套 Snakemake）：短读和 / 或 PacBio 长读加蛋白证据，模式按数据自动选择（dual / ETP / IsoSeq / EP，见下文）；ONT 长读不进入 BRAKER4 | BRAKER4 |
 | `04_Homology` | 同源投射与蛋白比对：每个同源物种单独运行 GeMoMa 和 miniprot（各自做 BUSCO/OMArk），再合并（GeMoMa GAF；miniprot 拼接）进入 EVM | GeMoMa, miniprot |
 | `05_EVM` | EVM 整合 → 修正（R1–R6）→ TE / 长度过滤 → 按染色体命名（如 `Mol01G000010`）→ 还原序列名 → 导出；各来源的 BUSCO / OMArk / AGAT 评估 | EVidenceModeler 2.1（Rust 版可选）, AGAT, TEsorter |
@@ -110,7 +110,7 @@ EviAnn 拿到的是每个样本各自的比对结果，每个样本一行（不�
 **修正（`05_EVM/refine`，`workflow/scripts/refine.py`）**
 - 按 CDS 内含子链比较 EVM 和 EviAnn 模型。
 - 长读支持以"全长 reads"计：Iso-Seq HQ 转录本按 `rna_long.tsv` 的 `counts` 列（isoseq cluster 的 `cluster_report.csv` 或 isoseq collapse 的 `flnc_count.txt`）或表头的 `full_length_coverage` 加权，原始 reads（CCS/FLNC、ONT）按 1 计（`refine.lr_weight_by_coverage`）。长读可以是 FASTA 或 FASTQ。HQ 转录本既无计数文件又无表头标签时支持度会被低估，报告中会提示；此时可将 `refine.min_lr_support` 设为 1。
-- 规则：R1 引入 UTR 和异构体；R2 补入缺失基因；R3 冲突时用有长读支持的模型替换；R4 处理拆分和融合；R5 检查 EVM 独有基因的证据；R6 lncRNA 单独输出。
+- 规则：R1 引入 UTR 和异构体；R2 补入缺失基因；R3 冲突时用有长读支持的模型替换；R4 处理拆分和融合；R5 检查 EVM 独有基因的证据；R6 lncRNA 单独输出。只有短读时，R3 / R4 只在 EviAnn 的 CDS 足够长、且 EVM 模型没有全长蛋白支持时才替换（`refine.sr_replace_*`）；报告按规则列出修正前后的 BUSCO 变化。
 - 每个位点的处理写入 `refine_decisions.tsv`。需要人工检查的位点会在报告中单独列出。
 
 **命名（`05_EVM/final`，`workflow/scripts/rename_genes.py`，配置 `naming`）**

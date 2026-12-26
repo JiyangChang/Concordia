@@ -451,3 +451,44 @@ def test_resources_from_sacct(tmp_path):
     assert "<td>26.7</td><td>sacct</td>" in st and "memory near or above the request: use ≥ 35G" in st
     ev = re.findall(r"<tr><td>evm</td>.*?</tr>", sec)[0]
     assert "about 3G is enough" in ev                                 # lower memory only from sacct
+
+
+def test_contamination_warning(tmp_path):
+    out = str(tmp_path / "res")
+    build(out)
+    w(f"{out}/05_EVM/qc/final/omark/omark.sum", "#x\nS:1,D:0,M:0\nA:80.00%[P:1%,F:1%],I:2.00%[P:0%,F:0%],"
+                                               "C:13.67%[P:0%,F:0%],U:4.33%\n")
+    w(f"{out}/05_EVM/qc/contamination_by_sequence.tsv",
+      "# contaminant genes (OMArk Contamination*): 40 of 100\n"
+      "sequence\tlength_bp\tGC_%\tgenes\tcontaminant_genes\tcontaminant_%\tgenes_per_Mb\tsuspected\n"
+      "BACT_SCAF\t2000000\t58.8\t128\t100\t78.1\t64.0\tyes\nchr1\t50000000\t30.6\t350\t3\t0.9\t7.0\tno\n")
+    zh, en = str(tmp_path / "zh.html"), str(tmp_path / "en.html")
+    r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "make_report.py"), "--outdir", out, "--prefix", "AB",
+                        "--braker4-mode", "dual", "--eviann-tag", "x", "--config", f"{out}/cfg.yaml",
+                        "--out-zh", zh, "--out-en", en], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    h = open(en).read()
+    top = h[:h.index("<section")]
+    assert "Possible contamination" in top and "13.7%" in top and "1 suspected sequences carry most of them (2.0 Mb, 128 genes)" in top
+    assert "<td>BACT_SCAF</td>" in h and "<td>chr1</td><td>50000000</td>" not in h   # only suspected rows listed
+    assert "Median GC of the other sequences: 30.6%" in h
+    assert "可能有污染" in open(zh).read()
+    r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "make_report.py"), "--outdir", out, "--prefix", "AB",
+                        "--braker4-mode", "dual", "--eviann-tag", "x", "--config", f"{out}/cfg.yaml",
+                        "--contamination-warn", "20", "--out-en", en], capture_output=True, text=True)
+    assert "Possible contamination" not in open(en).read()                           # below the threshold
+
+
+def test_strandness_warning(tmp_path):
+    out = str(tmp_path / "res")
+    build(out)
+    hdr = "sample\tspliced_reads\tread1_sense_%\tinferred\tdeclared\tagrees\n"
+    w(f"{out}/02_RNA/qc/LEAF_SR.strandness.tsv", hdr + "LEAF_SR\t5000\t3.1\tRF\tFR\tno\n")
+    w(f"{out}/02_RNA/qc/ROOT_SR.strandness.tsv", hdr + "ROOT_SR\t5000\t50.2\tunstranded\tunstranded\tyes\n")
+    zh, en = str(tmp_path / "zh.html"), str(tmp_path / "en.html")
+    r = subprocess.run([sys.executable, os.path.join(SCRIPTS, "make_report.py"), "--outdir", out, "--prefix", "AB",
+                        "--braker4-mode", "dual", "--eviann-tag", "x", "--config", f"{out}/cfg.yaml",
+                        "--out-zh", zh, "--out-en", en], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    h = open(en).read()
+    assert "Strandness (inferred)" in h and "LEAF_SR (FR → RF)" in h and "ROOT_SR (" not in h

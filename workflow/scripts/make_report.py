@@ -540,6 +540,15 @@ def refine_rules_html(config_path):
             "<tbody>" + rules + "</tbody></table>"
             "<h4>" + L("“被支持”的判定（RNA 支持）", "When a model is \"supported\" (RNA support)") + "</h4><table>" +
             th(L("数据", "Data"), L("模型", "Model"), L("条件", "Condition")) + "<tbody>" + support + "</tbody></table>"
+            "<p><b>" + L("只有短读时的附加条件：", "Additional conditions with short reads only: ") + "</b>" +
+            L("R3 / R4 的替换还要求 EviAnn 的 CDS 不短于 EVM CDS 的 refine.sr_replace_min_cds_fraction（默认 0.9），且 EVM 模型"
+              "没有全长蛋白支持（CDS 内含子链与某条 miniprot / GeMoMa 比对完全一致；refine.sr_replace_protein_guard）。原因：EviAnn "
+              "的模型由同一批短读组装，总是显得被支持，却常常被截短或拆开。不满足时保留 EVM，决策表 note 列注明原因。",
+              "R3 / R4 replace EVM only when the EviAnn CDS is at least refine.sr_replace_min_cds_fraction (0.9) of the "
+              "EVM CDS and the EVM model has no full-length protein support (CDS intron chain identical to a miniprot / "
+              "GeMoMa alignment; refine.sr_replace_protein_guard). Reason: EviAnn models assembled from the same short "
+              "reads always look supported but are often truncated or split. Otherwise EVM is kept, with the reason in "
+              "the note column of the decision table.") + "</p>"
             "<p><b>" + L("跨基因连接（R4）：", "Connections between genes (R4): ") + "</b>" +
             L("有长读时为同时含两个相邻基因外显子的长读；只有短读时为一端在基因 A 外显子、另一端在基因 B 外显子的剪接 reads。",
               "with long reads, a long read containing exons of both neighbouring genes; with short reads only, junction "
@@ -686,6 +695,80 @@ def source_support_html(support_tsv, combos_tsv, figdir, name):
               "exact = the source has a transcript with an identical CDS structure; overlap = the CDS overlaps one of "
               "the source on the same strand. Combination = the sources with an identical model.") + "</p>" +
             table(sh_, sr_) + fig + table(ch_, cr_, limit=30))
+
+
+def contamination_html(O, warn_pct):
+    """(warning for the top of the report, table for the final-result section) from OMArk's contamination share of
+    the final annotation and the per-sequence summary (contamination_summary.py). Report only."""
+    pct = None
+    f_ = O("05_EVM/qc/final/omark/omark.sum")
+    if os.path.exists(f_):
+        for line in open(f_):
+            m = re.search(r"\bC:([\d.]+)%", line)
+            if line.startswith("A:") and m:
+                pct = float(m.group(1))
+    cf = O("05_EVM/qc/contamination_by_sequence.tsv")
+    rows_ = [l.rstrip("\n").split("\t") for l in open(cf) if l.strip() and not l.startswith("#")] if os.path.exists(cf) else []
+    h, r = (rows_[0], rows_[1:]) if rows_ else (None, [])
+    sus = [x for x in r if x and x[-1] == "yes"]
+    banner = ""
+    if pct is not None and pct > warn_pct:
+        mb = sum(int(x[1]) for x in sus) / 1e6
+        ng = sum(int(x[3]) for x in sus)
+        banner = ("<div class='note'><b>" + L("可能有污染：", "Possible contamination: ") + "</b>" +
+                  L(f"OMArk 把最终注释中 {pct:.1f}% 的蛋白判为可能来自污染（阈值 {warn_pct:g}%，qc.contamination_warn）。"
+                    f"其中集中在 {len(sus)} 条疑似污染序列上（共 {mb:.1f} Mb、{ng} 个基因），见“05_EVM 最终注释结果”一节。"
+                    "组装中混有细菌等序列时会出现这种情况；建议用 FCS-GX（assembly_qc.fcs_gx）等确认后，去除这些序列重新注释，"
+                    "或至少在使用结果时排除它们。流程不会自动删除任何序列。",
+                    f"OMArk classifies {pct:.1f}% of the final proteins as likely contamination (threshold {warn_pct:g}%, "
+                    f"qc.contamination_warn). {len(sus)} suspected sequences carry most of them ({mb:.1f} Mb, {ng} genes), "
+                    "see the section \"05_EVM Final annotation\". This happens when the assembly contains e.g. bacterial "
+                    "sequences: confirm with FCS-GX (assembly_qc.fcs_gx) or similar, then remove these sequences and "
+                    "annotate again, or at least exclude them when using the result. The workflow removes nothing.") +
+                  "</div>")
+    if not h:
+        return banner, ""
+    note = [l[1:].strip() for l in open(O("05_EVM/qc/contamination_by_sequence.tsv")) if l.startswith("#")]
+    clean = sorted(float(x[2]) for x in r if x[-1] != "yes")
+    gc_ref = clean[len(clean) // 2] if clean else None
+    body = ("<h3>" + L("疑似污染的序列（OMArk）", "Suspected contaminating sequences (OMArk)") + "</h3><p class='muted'>" +
+            L("按序列统计最终注释中被 OMArk 判为可能污染的基因。疑似污染的序列通常 GC 与其余序列明显不同、基因密度很高（细菌）。",
+              "Genes of the final annotation that OMArk classifies as likely contamination, per sequence. Contaminating "
+              "sequences usually differ clearly in GC from the rest and have a very high gene density (bacteria).") +
+            (L(f"其余序列的 GC 中位数：{gc_ref:.1f}%。", f" Median GC of the other sequences: {gc_ref:.1f}%.")
+             if gc_ref is not None else "") + " " + html.escape("; ".join(note)) + "</p>")
+    if sus:
+        body += table(h, sus, limit=50)
+    else:
+        body += "<p>" + L("没有疑似污染的序列。", "No suspected sequence.") + "</p>"
+    return banner, body
+
+
+def strandness_html(O):
+    """Strandness inferred per short-read sample (infer_strandness.py) against the sample table, with a warning on
+    any mismatch."""
+    rows, h = [], None
+    for f_ in sorted(glob.glob(O("02_RNA/qc/*.strandness.tsv"))):
+        hh, rr = read_tsv(f_)
+        h, rows = hh or h, rows + rr
+    if not h:
+        return ""
+    bad = [x for x in rows if x[-1] == "no"]
+    warn = ""
+    if bad:
+        lst = html.escape(L("、", ", ").join(f"{x[0]} ({x[4]} → {x[3]})" for x in bad))
+        warn = ("<div class='note'><b>" + L("注意：", "Note: ") + "</b>" +
+                L(f"以下样本推断的链特异性与样本表不一致：{lst}。填错 FR / RF 会使转录本落在错误的链上；"
+                  "请核对建库方式，修改 rna_short.tsv 的 strandness 后从比对开始重跑。",
+                  f"the strandness inferred for these samples disagrees with the sample table: {lst}. A wrong FR / RF "
+                  "puts transcripts on the wrong strand: check the library preparation, correct strandness in "
+                  "rna_short.tsv and re-run from the alignment.") + "</div>")
+    return ("<h3>" + L("链特异性（推断）", "Strandness (inferred)") + "</h3><p class='muted'>" +
+            L("由剪接 reads 所在内含子的剪接位点序列（GT…AG 等）确定转录本方向，与 read 1 的方向比较：read 1 几乎都在转录本链上为 FR，"
+              "几乎都在反义链上为 RF，约各半为 unstranded。",
+              "The transcript strand of spliced reads comes from the splice-site motif of the intron (GT…AG etc.) and is "
+              "compared with the direction of read 1: almost always on the transcript strand = FR, almost always "
+              "antisense = RF, about half = unstranded.") + "</p>" + warn + table(h, rows))
 
 
 def internal_stop_note(path):
@@ -1260,7 +1343,7 @@ def build(a, out):
                         "rate = aligned reads / all reads (samtools stats, without secondary/supplementary); "
                         "unique/multi from the HISAT2 summary; spliced % = primary alignments with an intron (N in "
                         "the CIGAR) as share of aligned reads; error rate = mismatched bases / aligned bases.") + "</p>"
-              "<h3>" + L("各样本", "Samples") + "</h3>" + fig + table(ah, ar) +
+              "<h3>" + L("各样本", "Samples") + "</h3>" + fig + table(ah, ar) + strandness_html(O) +
               "<h3>" + L("合并 BAM 及其下游用途", "Merged BAMs and their use downstream") + "</h3>" + table(mh, mr) +
               long_read_weights_html(O("02_RNA/qc/long_read_weights.tsv"))))
     # 02-04: annotation sources (same layout for EviAnn, BRAKER4, GeMoMa)
@@ -1490,6 +1573,20 @@ def build(a, out):
         if review:
             rparts.append("<h3>" + L(f"需要人工检查的位点（{len(review)} 个）", f"Loci to check manually ({len(review)})") +
                           "</h3>" + table(h, review, limit=50))
+        ch_h, ch_r = read_tsv(O("05_EVM/stats/busco_refine_change.tsv"))
+        if ch_h:
+            lost = sum(int(x[4]) for x in ch_r if x[1] == "lost")
+            gained = sum(int(x[4]) for x in ch_r if x[1] == "gained")
+            rparts.append("<h3>" + L("修正前后的 BUSCO 变化（按规则）", "BUSCO change by the refinement (per rule)") +
+                          "</h3><p class='muted'>" +
+                          L("lost = 在 EVM 中完整、修正后变为片段或缺失；gained = 修正后完整、EVM 中不完整。归到造成变化的位点所适用的"
+                            f"规则和处理。全部数据集合计：失去 {lost}、得到 {gained}。失去较多且集中在 replace_with_eviann 时，"
+                            "说明替换用的 EviAnn 模型不完整（只有短读时常见，见 refine.sr_replace_*）。",
+                            "lost = complete in EVM, fragmented or missing after the refinement; gained = complete after "
+                            "the refinement, not in EVM; attributed to the rule and action of the locus responsible. All "
+                            f"datasets together: {lost} lost, {gained} gained. Many losses under replace_with_eviann mean "
+                            "that the replacing EviAnn models are incomplete (common with short reads only, see "
+                            "refine.sr_replace_*).") + "</p>" + table(ch_h, ch_r))
         rparts.append("<details><summary>" + L("全部决策（前 200 行）", "All decisions (first 200 rows)") +
                       "</summary>" + table(h, r, limit=200) + "</details>")
     S.append(("refine", L("05_EVM 修正（EVM vs EviAnn）", "05_EVM Refinement (EVM vs EviAnn)"), "".join(rparts)))
@@ -1589,6 +1686,7 @@ def build(a, out):
         table([L("阶段", "Stage"), L("基因", "Genes"), L("转录本", "Transcripts")], prog),
         extra=source_support_html(O("05_EVM/stats/final_source_support.tsv"),
                                   O("05_EVM/stats/final_source_combinations.tsv"), figdir, "final") +
+              contamination_html(O, a.contamination_warn)[1] +
               naming_html(O("05_EVM/final/id_map.tsv"), a.prefix) +
               "<h3>" + L("输出文件", "Output files") + "</h3>" +
               table([L("文件", "File"), L("大小", "Size"), L("记录数", "Records")], files))))
@@ -1711,10 +1809,10 @@ def build(a, out):
     if res_html:
         S.append(("resources", L("运行时间与资源", "Runtime and resources"), res_html))
 
-    banner = ""
+    banner = contamination_html(O, a.contamination_warn)[0]
     if a.no_rna:   # sections that need RNA-seq are not produced; say so prominently
         S = [x for x in S if x[0] not in ("rnaqc", "rnaalign", "eviann")]
-        banner = ("<div class='note'><b>" + L("无 RNA 模式", "No-RNA mode") + "</b>" +
+        banner += ("<div class='note'><b>" + L("无 RNA 模式", "No-RNA mode") + "</b>" +
                   L("（rna.allow_none: true）：未使用 RNA-seq。"
                     "BRAKER4 为 EP 模式（只用蛋白证据），不运行 EviAnn、StringTie，GeMoMa 不使用 RNA 剪接证据；"
                     "EVM 只整合 BRAKER4、GeMoMa 和 miniprot，权重调优只用蛋白证据打分；修正步骤没有 EviAnn 可比较，"
@@ -1767,6 +1865,8 @@ def main():
     ap.add_argument("--homologs", nargs="*", default=[], help="homologous species names (per-species QC dirs)")
     ap.add_argument("--no-rna", action="store_true", help="annotation without RNA-seq (rna.allow_none)")
     ap.add_argument("--requests", default="", help="07_Report/resource_requests.tsv (requested resources per rule)")
+    ap.add_argument("--contamination-warn", type=float, default=2.0,
+                    help="warn when OMArk's contamination share of the final proteins exceeds this percentage")
     ap.add_argument("--out-zh", help="Chinese report")
     ap.add_argument("--out-en", help="English report")
     a = ap.parse_args()

@@ -47,8 +47,10 @@ def run(tmp_path, evm, evi, orfs, reads=(), junctions=None, stringtie=(), minipr
     open(p("evi.gff3"), "w").write("".join(evi))
     open(p("st.gtf"), "w").write("".join(f'c1\tStringTie\texon\t{x[0]}\t{x[1]}\t.\t{x[2] if len(x) > 2 else "+"}\t.\t'
                                          f'transcript_id "S{i}";\n' for i, x in enumerate(stringtie)))
+    # miniprot: (start, end) for a one-CDS alignment, or a list of (start, end) for one multi-CDS alignment
     open(p("mp.gff3"), "w").write("".join(f"c1\tminiprot\tCDS\t{s}\t{e}\t.\t+\t0\tParent=MP{i}\n"
-                                          for i, (s, e) in enumerate(miniprot)))
+                                          for i, m in enumerate(miniprot)
+                                          for s, e in (m if isinstance(m[0], (tuple, list)) else [m])))
     open(p("te.gff3"), "w").write("".join(f"c1\tEDTA\tLTR_retrotransposon\t{s}\t{e}\t.\t+\t.\tID=te{i}\n"
                                           for i, (s, e) in enumerate(te)))
     args = [sys.executable, SCRIPT, "--evm", p("evm.gff3"), "--eviann", p("evi.gff3"), "--genome", p("g.fa"),
@@ -154,6 +156,28 @@ def test_r3_short_read_fallback(tmp_path):
     dec, _ = run(tmp_path, [gene("e3", EVM3, src="EVM")], [gene("v3", EVI3)], [(EVI3, "+")],
                  junctions=[(5301, 5600, 2)])                                 # < 3 reads
     assert dec[0]["action"] == "keep_evm"
+
+
+def test_r3_short_read_guard(tmp_path):
+    """Short reads only (I-14): no replacement by a much shorter EviAnn CDS, nor of an EVM model whose intron chain
+    a protein alignment confirms; long-read runs are not affected."""
+    evi_short = [(5001, 5300), (5601, 5699)]                                  # 399 bp = 133 aa vs EVM 200 aa
+    dec, _ = run(tmp_path, [gene("e3", EVM3, src="EVM")], [gene("v3", evi_short)], [(evi_short, "+")],
+                 junctions=[(5301, 5600, 10)])
+    assert dec[0]["action"] == "keep_evm" and "EviAnn CDS 133 aa < 0.9 x EVM 200 aa" in dec[0]["note"]
+    dec, _ = run(tmp_path, [gene("e3", EVM3, src="EVM")], [gene("v3", EVI3)], [(EVI3, "+")],
+                 junctions=[(5301, 5600, 10)], miniprot=[[(5010, 5300), (5501, 5790)]])   # EVM chain confirmed
+    assert dec[0]["action"] == "keep_evm" and "full-length protein support" in dec[0]["note"]
+    dec, _ = run(tmp_path, [gene("e3", EVM3, src="EVM")], [gene("v3", EVI3)], [(EVI3, "+")],
+                 junctions=[(5301, 5600, 10)], miniprot=[[(5010, 5300), (5601, 5890)]])   # chain of EviAnn instead
+    assert dec[0]["action"] == "replace_with_eviann"
+    dec, _ = run(tmp_path, [gene("e3", EVM3, src="EVM")], [gene("v3", evi_short)], [(evi_short, "+")],
+                 junctions=[(5301, 5600, 10)], extra=["--sr-replace-min-cds-fraction", "0"])   # guard off
+    assert dec[0]["action"] == "replace_with_eviann"
+    reads = [read_line(4950, 5950, [(5301, 5600)])] * 2                       # long reads: no guard
+    dec, _ = run(tmp_path, [gene("e3", EVM3, src="EVM")], [gene("v3", evi_short)], [(evi_short, "+")], reads,
+                 miniprot=[[(5010, 5300), (5501, 5790)]])
+    assert dec[0]["action"] == "replace_with_eviann"
 
 
 # ------------------------------------------------------------------------------------------- R4

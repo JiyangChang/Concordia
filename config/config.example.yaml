@@ -231,6 +231,12 @@ refine:
   min_sr_junction_reads: 3
   sr_min_junction_ratio: 0.1
   sr_stringtie_min_cov: 3
+  # Short reads only: EviAnn models are assembled from the same reads, so they always look "supported" but are often
+  #   truncated or split. R3 / R4 then replace an EVM model only when the EviAnn CDS is >= this fraction of the EVM CDS
+  #   (0 = off) and the EVM model has no full-length protein support (CDS intron chain identical to a miniprot / GeMoMa
+  #   alignment). Long-read runs are not affected.
+  sr_replace_min_cds_fraction: 0.9
+  sr_replace_protein_guard: true
   import_utr_isoforms: true      # R1: import UTRs and other complete isoforms from EviAnn
   remove_unsupported_evm: false  # R5: delete EVM genes without any evidence (default: keep, flag refine_support=none)
 
@@ -262,6 +268,8 @@ qc:
   #                    consistency unaffected, but only plant contamination is detected.
   #                    Both are downloaded by scripts/download_databases.sh (omamer / omamer_plants)
   omark_db: "db/LUCA.h5"
+  contamination_warn: 2          # warn in the report when OMArk classifies more than this % of the final proteins as
+                                 #   contamination (with a table of suspected scaffolds); nothing is removed
   per_homolog: true              # also run BUSCO + OMArk + AGAT on each homolog's GeMoMa set (one more set per species)
 
 function:

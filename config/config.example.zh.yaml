@@ -202,6 +202,11 @@ refine:
   min_sr_junction_reads: 3
   sr_min_junction_ratio: 0.1
   sr_stringtie_min_cov: 3
+  # 只有短读时：EviAnn 的模型就是由这些短读组装的，总是显得"被支持"，却常常被截短或拆开。此时 R3 / R4 只在 EviAnn
+  #   的 CDS 不短于 EVM CDS 的该比例（0 = 关闭）、且 EVM 模型没有全长蛋白支持（CDS 内含子链与某条 miniprot / GeMoMa
+  #   比对完全一致）时才替换 EVM。有长读时不受影响。
+  sr_replace_min_cds_fraction: 0.9
+  sr_replace_protein_guard: true
   import_utr_isoforms: true      # R1：从 EviAnn 引入 UTR 和其它完整异构体
   remove_unsupported_evm: false  # R5：没有任何证据的 EVM 基因直接删除（默认保留并标记 refine_support=none）
 
@@ -230,6 +235,8 @@ qc:
   #   Viridiplantae.h5 1.5 GB，约需 2 GB 内存；内存不足 16 GB 时用于植物，完整性/一致性评估不受影响，
   #                    但只能识别植物来源的污染。两者由 scripts/download_databases.sh 下载（omamer / omamer_plants）
   omark_db: "db/LUCA.h5"
+  contamination_warn: 2          # OMArk 把最终蛋白中超过该百分比判为污染时，报告给出醒目警告（并列出疑似污染的
+                                 #   scaffold）；不会删除任何序列
   per_homolog: true              # 每个同源物种的 GeMoMa 结果也做 BUSCO + OMArk + AGAT（每个物种多一组评估）
 
 function:

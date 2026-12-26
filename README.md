@@ -24,7 +24,7 @@ several homologous species, the workflow runs the following steps and ends with 
 |---|---|---|
 | `00_Data` | Input collection (optionally a BRAKER4 protein subset by OrthoDB level, `orthodb_subset`; unchanged inputs are symbolic links, not copies: genome, single homolog protein / CDS files, the protein database when only OrthoDB is used); sequences renamed when a name exceeds 13 characters; homolog annotations reduced to protein-coding genes; assembly QC (contiguity, BUSCO, telomeres, LAI (after EDTA), optional Merqury / FCS-GX); raw RNA data QC | seqkit, BUSCO, tidk, fastp, NanoPlot |
 | `01_Repeat` | TE library and soft-masking; TE composition, Kimura landscape, LTR insertion times | EDTA, RepeatMasker |
-| `02_RNA` | Short- and long-read alignment, merged BAMs, StringTie assembly, long-read intron chains; EviAnn annotation (RNA data only; SwissProt for CDS decisions, homolog proteins if not configured) | HISAT2, minimap2, samtools, StringTie2, EviAnn |
+| `02_RNA` | Short- and long-read alignment, merged BAMs, StringTie assembly, long-read intron chains, strandness of each short-read sample inferred and checked against the sample table; EviAnn annotation (RNA data only; SwissProt for CDS decisions, homolog proteins if not configured) | HISAT2, minimap2, samtools, StringTie2, EviAnn |
 | `03_Ab_initio` | BRAKER4 (nested Snakemake): short reads and/or PacBio long reads with proteins; mode chosen from the data (dual / ETP / IsoSeq / EP, see below); ONT reads are not passed to BRAKER4 | BRAKER4 |
 | `04_Homology` | Homology projection and protein alignment: GeMoMa and miniprot per homologous species (each with BUSCO / OMArk), then merged (GeMoMa GAF; miniprot concatenated) for EVM | GeMoMa, miniprot |
 | `05_EVM` | EVM integration → refinement (R1–R6) → TE / length filter → chromosome-based names (e.g. `Mol01G000010`) → original sequence names restored → export; BUSCO / OMArk / AGAT of every source | EVidenceModeler 2.1 (Rust version optional), AGAT, TEsorter |
@@ -130,7 +130,9 @@ The logic is in `workflow/lib/common.py`, tested in `tests/test_common.py`.
   warns about it, and `refine.min_lr_support` can then be set to 1.
 - Rules: R1 imports UTRs and isoforms; R2 adds missing genes; R3 replaces a conflicting model with the one supported
   by long reads; R4 handles splits and fusions; R5 checks the evidence of EVM-only genes; R6 lncRNAs are output
-  separately.
+  separately. With short reads only, R3 / R4 replace an EVM model only when the EviAnn CDS is long enough and the EVM
+  model has no full-length protein support (`refine.sr_replace_*`); the report breaks the BUSCO change of the
+  refinement down by rule.
 - The decision for every locus is written to `refine_decisions.tsv`. Loci that need manual review are listed
   separately in the report.
 
