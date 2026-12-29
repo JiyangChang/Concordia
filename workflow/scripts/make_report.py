@@ -697,6 +697,38 @@ def source_support_html(support_tsv, combos_tsv, figdir, name):
             table(sh_, sr_) + fig + table(ch_, cr_, limit=30))
 
 
+def busco_drop_banner(O, min_drop=1.0):
+    """Warning for the top of the report when EVM or the final annotation has a clearly lower BUSCO completeness than
+    one of its input sources (EviAnn, BRAKER4, merged GeMoMa): the integration lost genes."""
+    h, r = read_tsv(O("05_EVM/qc/summary.tsv"))
+    if not h or "C" not in h:
+        return ""
+    c = {}
+    for x in r:
+        v = _num(x[h.index("C")])
+        if v is not None:
+            c.setdefault(x[h.index("lineage")], {})[x[h.index("source")]] = v
+    label = {"eviann": "EviAnn", "braker4": "BRAKER4", "gemoma": "GeMoMa", "evm": "EVM", "final": L("最终注释", "final")}
+    items = []
+    for lin, d in c.items():
+        src = {k: d[k] for k in ("eviann", "braker4", "gemoma") if k in d}
+        if not src:
+            continue
+        best = max(src, key=src.get)
+        for k in ("evm", "final"):
+            if k in d and src[best] - d[k] >= min_drop:
+                items.append(f"{lin}: {label[k]} {d[k]:.1f}% < {label[best]} {src[best]:.1f}%")
+    if not items:
+        return ""
+    return ("<div class='note'><b>" + L("整合后 BUSCO 下降：", "BUSCO lower after the integration: ") + "</b>" +
+            html.escape(L("；", "; ").join(items)) + L("。", ". ") +
+            L("说明 EVM 整合或之后的步骤丢失了输入来源中已有的完整基因。常见原因：EVM 会剔除 40% 以上被重复序列覆盖的外显子，"
+              "TE 库中混有基因片段时真基因因此丢失。可在 BRAKER4 等来源的结果中查找缺失的基因。",
+              "The EVM integration or a later step lost complete genes that an input source has. A common cause: EVM drops "
+              "every exon of which 40% or more is covered by repeats, so real genes are lost when the TE library contains "
+              "gene fragments. The missing genes can be found in the results of the sources, e.g. BRAKER4.") + "</div>")
+
+
 def contamination_html(O, warn_pct):
     """(warning for the top of the report, table for the final-result section) from OMArk's contamination share of
     the final annotation and the per-sequence summary (contamination_summary.py). Report only."""
@@ -945,13 +977,17 @@ def resources_html(outdir, requests_tsv, figdir):
                 # only from SLURM's own measurement: the benchmark misses short peaks and page cache (a step that ran
                 # out of memory at 32 GB showed a benchmark peak of 32 GB, another 2 GB against 27 GB in sacct)
                 low = max(1, int(rss * 1.5 / 1024) + 1)
-                tips.append(L(f"内存用量远低于申请值，可降到约 {low}G", f"memory far below the request: about {low}G is enough"))
+                tips.append(L(f"内存用量远低于申请值，同等规模的基因组可降到约 {low}G",
+                              f"memory far below the request: about {low}G is enough for a genome of this size"))
         if eff is not None and thr and thr >= 4 and wmax >= 300 and eff < 40:
             tips.append(L(f"平均只用到约 {cores:.1f} 个核，可减少 threads",
                           f"uses about {cores:.1f} cores on average: fewer threads would do"))
         if rt and wmax > 0.8 * rt * 60:
             tips.append(L("运行时间接近申请值，建议增大 runtime", "run time close to the request: raise runtime"))
-        if rule in CONTAINER_RULES:                 # CPU / memory of the container processes are not measured
+        if rule in CONTAINER_RULES and src == "sacct":   # memory from the cgroup includes the containers, CPU time not
+            tips = [t for t in tips if "threads" not in t]
+            cores = eff = None
+        elif rule in CONTAINER_RULES:               # CPU / memory of the container processes are not measured
             tips = [t for t in tips if "runtime" in t] + [
                 L("容器内的进程未计入 CPU 和内存（实测 BRAKER4 峰值可达 100 GB 级），请以 SLURM 的 sacct 为准",
                   "CPU and memory of the processes in the containers are not counted (BRAKER4 peaks were ~100 GB in a "
@@ -1809,7 +1845,7 @@ def build(a, out):
     if res_html:
         S.append(("resources", L("运行时间与资源", "Runtime and resources"), res_html))
 
-    banner = contamination_html(O, a.contamination_warn)[0]
+    banner = contamination_html(O, a.contamination_warn)[0] + busco_drop_banner(O)
     if a.no_rna:   # sections that need RNA-seq are not produced; say so prominently
         S = [x for x in S if x[0] not in ("rnaqc", "rnaalign", "eviann")]
         banner += ("<div class='note'><b>" + L("无 RNA 模式", "No-RNA mode") + "</b>" +

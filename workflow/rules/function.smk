@@ -104,6 +104,10 @@ rule interproscan_merge:
         gff=IPS_GFF,
     params:
         script=script("06_Function", "02b_interproscan_merge"),
+    threads: res("interproscan_merge")["threads"]
+    resources:
+        mem_mb=res("interproscan_merge")["mem_mb"],
+        runtime=res("interproscan_merge")["runtime"],
     log:
         **logs("06_Function", "02b_interproscan_merge"),
     shell:

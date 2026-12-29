@@ -19,7 +19,8 @@ min_version("8.0")
 
 sys.path.insert(0, os.path.join(workflow.basedir, "lib"))
 import busco_data  # noqa: E402
-from common import ConfigError, Project, QC_DIRS, MINIMAP2_PRESET, GEMOMA_STRAND, HISAT2_STRAND  # noqa: E402
+from common import (ConfigError, Project, QC_DIRS, MINIMAP2_PRESET, GEMOMA_STRAND, HISAT2_STRAND,  # noqa: E402
+                    parse_mem_mb, parse_minutes)
 from shell_script import SH  # noqa: E402
 
 if os.path.exists("config/config.yaml") and not workflow.overwrite_configfiles:
@@ -88,8 +89,13 @@ def AVX2_CHECK(tool):
 """.replace("TOOL", tool)
 
 
+class _Res(int):
+    """A resource value a rule sets itself with res(), as opposed to one filled in from the profile's
+    default-resources (a plain int), see the loop over workflow.rules below."""
+
+
 def res(name):
-    return P.resources(name)
+    return {k: _Res(v) if k in ("mem_mb", "runtime") else v for k, v in P.resources(name).items()}
 
 
 wildcard_constraints:
@@ -184,21 +190,34 @@ rule all:
 # braker4.executor: local; with executor: slurm its own jobs are not counted).
 RESOURCE_REQUESTS = {}
 for _r in workflow.rules:
+    _own = {k for k, v in _r.resources.items() if isinstance(v, _Res)}       # set by the rule itself with res()
+    for _k in _own:
+        _r.resources[_k] = int(_r.resources[_k])                            # Snakemake accepts plain int only
     _s = dict(_r.params.items()).get("script") if hasattr(_r.params, "items") else None
     if not isinstance(_s, str) or "/scripts/" not in _s or not _s.endswith(".sh"):
         continue
     if _r.benchmark is None:
         _r.benchmark_modifier = _r.log_modifier          # what a benchmark: directive would set (same path modifier)
         _r.benchmark = _s.replace("/scripts/", "/logs/benchmarks/")[:-3] + ".tsv"
-    # steps without their own memory / runtime get resources.default (not only the profile's default-resources)
-    for _k in ("mem_mb", "runtime"):
-        if not isinstance(_r.resources.get(_k), int):
-            _r.resources[_k] = res("default")[_k]
+    # memory / runtime: set-resources in the profile > the rule's own res() value > resources.default. The profile's
+    # default-resources are already filled in here and look like values of the rule, hence the _Res marker
+    _set = workflow.resource_settings.overwrite_resources.get(_r.name, {})
+    for _k, _parse in (("mem_mb", parse_mem_mb), ("runtime", parse_minutes)):
+        if _k in _set:
+            if not isinstance(_r.resources[_k], int):    # 20h, "20h"; a real expression is left to Snakemake
+                try:
+                    _r.resources[_k] = _parse(str(getattr(_set[_k], "orig_arg", _set[_k])).strip("'\""))
+                except ConfigError:
+                    pass
+        elif _k not in _own:
+            _r.resources[_k] = int(res("default")[_k])
     _res = {k: v for k, v in _r.resources.items() if isinstance(v, int) and k in ("_cores", "mem_mb", "runtime")}
     RESOURCE_REQUESTS[_r.name] = (_res.get("_cores", 1), _res.get("mem_mb", ""), _res.get("runtime", ""),
                                   os.path.relpath(str(_r.benchmark), OUT))
     # a retry (restart-times) gets more memory and time: a job that ran out of memory would fail the same way again
     for _k in ("mem_mb", "runtime"):
+        if callable(_r.resources[_k]):
+            continue
         _r.resources[_k] = (lambda wildcards, attempt, _v=_r.resources[_k]:
                             int(_v * P.retry_factor ** (attempt - 1)))
 

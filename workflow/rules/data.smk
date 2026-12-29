@@ -16,18 +16,25 @@ rule genome_input:
         "../envs/core.yaml"
     shell:
         SH("""
-        # link the input when it is an uncompressed FASTA with regular line widths (what faidx needs);
-        # otherwise (gzip, irregular wrapping) write a reformatted copy
+        # link the input when it is an uncompressed FASTA with regular line widths (what faidx needs) and no very long
+        # line; otherwise (gzip, irregular wrapping, one line per chromosome) write a reformatted copy. Tools that read
+        # line by line run out of memory on very long lines (BUSCO genome mode: bbtools stats.sh, small Java heap)
+        rm -f {output}                 # an earlier symbolic link: never write through it into the input
         if gzip -t {input} 2> /dev/null; then
             echo "gzip input: decompressing"
             seqkit seq -w 60 {input} > {output}
-        elif awk '/^>/ {{if (n > 1 && bad) exit 1; w = 0; bad = 0; n = 0; last = 0; next}}
+        elif awk 'length($0) > 1000000 {{exit 1}}' {input}; then
+          if awk '/^>/ {{if (n > 1 && bad) exit 1; w = 0; bad = 0; n = 0; last = 0; next}}
                   {{n++; if (last || length($0) == 0) bad = 1; if (!w) w = length($0); else if (length($0) > w) bad = 1; else if (length($0) < w) last = 1}}
                   END {{if (n > 1 && bad) exit 1}}' {input}; then
             echo "plain FASTA with regular line widths: symbolic link"
             ln -sfn {input} {output}
-        else
+          else
             echo "irregular line widths: reformatting"
+            seqkit seq -w 60 {input} > {output}
+          fi
+        else
+            echo "lines longer than 1 Mb: reformatting"
             seqkit seq -w 60 {input} > {output}
         fi
         """, env="core", versions="seqkit version")

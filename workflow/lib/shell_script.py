@@ -75,12 +75,17 @@ def SH(cmd, env=None, versions=None, workdir=None):
         "echo \"[end] $(date \"+%Y-%m-%d %H:%M:%S\")\"",
         HEREDOC,
         "chmod +x {params.script}",
-        # keep the logs of an earlier attempt (e.g. the run that failed before a retry): .out / .err -> .attempt<N>
-        "for f in {log.out} {log.err}; do if [ -s \"$f\" ]; then n=1; while [ -e \"$f.attempt$n\" ]; do n=$((n+1)); done; "
-        "mv \"$f\" \"$f.attempt$n\"; fi; done",
+        # keep the logs of a failed attempt as .attempt<N>. This must happen when the attempt ends: Snakemake deletes
+        # the rule's log files before the shell command of the next attempt starts. Not possible after a SIGKILL.
+        "CC_DONE=0",
+        "cc_keep_logs() {{ if [ \"$CC_DONE\" = 0 ]; then n=1; "
+        "while [ -e \"{log.out}.attempt$n\" ] || [ -e \"{log.err}.attempt$n\" ]; do n=$((n+1)); done; "
+        "for f in {log.out} {log.err}; do if [ -e \"$f\" ]; then cp -p \"$f\" \"$f.attempt$n\" || true; fi; done; fi; }}",
+        "trap cc_keep_logs EXIT",
         # on SLURM, record the job ID of every attempt next to the benchmark: the report reads MaxRSS / State with sacct
         "if [ -n \"${{SLURM_JOB_ID:-}}\" ]; then mkdir -p \"$(dirname {log.out})/benchmarks\"; "
         "echo \"$SLURM_JOB_ID\" >> \"$(dirname {log.out})/benchmarks/$(basename {params.script} .sh).slurm_jobs\"; fi",
         "bash {params.script} > {log.out} 2> {log.err}",
+        "CC_DONE=1",
     ]
     return "\n".join(lines) + "\n"

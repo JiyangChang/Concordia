@@ -136,6 +136,7 @@ bash scripts/download_databases.sh /path/to/databases   # 可重复运行，断�
 
 - **BRAKER4 与 BUSCO 数据集：** BRAKER4 在基因预测中运行 compleasm（BUSCO 基因的 CDS 提示给 AUGUSTUS；TSEBRA 合并后补回丢失的 BUSCO 基因），这与流程的 BUSCO 评估无关、不能关闭（`skip_busco` 只关闭 BRAKER4 自己的 BUSCO 评估）。流程把 BUSCO 数据集目录写入 BRAKER4 的 `config.ini`，两者共用同一份数据集，并自动挂载进 BRAKER4 的容器；compleasm 每次运行会刷新该目录下的 `file_versions.tsv.hash`，所以目录必须可写：`qc.busco_download_path` 只读（或未设置）时，BRAKER4 改用 `<outdir>/00_Data/busco_downloads`。
 - **缺少的 BUSCO 数据集自动下载：** 在任何 BUSCO 步骤之前，`busco_dataset` 步骤检查 `qc.busco_lineages` 中的每个数据集（`busco_compleasm_data` 检查 compleasm 需要的文件），缺少的会下载并核对 md5，目录结构与下载脚本相同。`qc.busco_download_path` 中已有的数据集直接使用；缺少的在该目录可写时下载到其中，否则下载到 `<outdir>/00_Data/busco_downloads`（未设置 `qc.busco_download_path` 时也用这里）。BUSCO 本身始终以 `--offline` 运行。这些步骤在 Snakemake 主进程中运行，即启动流程的那台机器；如果该节点不能联网，先在能联网的节点上预先下载：`snakemake ... busco_datasets`（命令和配置与正式运行相同，目标写 `busco_datasets`）。不存在的数据集名称会报错并列出相近的名称：目录里已有 `file_versions.tsv` 时在启动时检查，否则由下载步骤检查。
+- **BUSCO 服务器连不上：** `busco-data.ezlab.org` 有时不可用。可以使用本地已有的数据集（例如其他 BUSCO 安装中的）：建一个目录，放入 `lineages/<lineage>/`（解压后的数据集，含 `dataset.cfg`；可以用软链接），把 `qc.busco_download_path` 指向它。BRAKER4 的 compleasm 还需要 `eukaryota_odb12`、`placement_files/`、`file_versions.tsv` 和 `*.done` 标记（见上表），可从以前的下载中链接过来。数据集是旧版时，请放在本次分析自己的目录，不要放进公共目录，因为已存在的数据集不会再更新；并在结果中注明版本（`dataset.cfg` 中的 `creation_date`），不同版本的得分不能直接比较。
 - **污染：** 不运行 FCS-GX（可选，数据库约 470 GB）时，组装中的污染序列在注释前不会被筛查。OMArk 把最终蛋白中超过
   `qc.contamination_warn`（2%）判为污染时，报告会给出警告并列出疑似污染的 scaffold（GC、基因密度）；在一个 3.7 Gb 的海草测试中，
   约 76 Mb 的细菌 scaffold 上注释了全部基因的 16%。应去除这类序列后重新注释。
@@ -217,8 +218,9 @@ $SM --profile $A/profiles/local data_qc
 | GeMoMa：mmseqs `Killed` / `Prefilter died`（OUT_OF_MEMORY） | JVM 堆给 mmseqs 留的内存太少。堆 = `resources.gemoma.mem` × `gemoma.jvm_fraction`（0.7）；增大 GeMoMa 的内存或调低该比例 |
 | GeMoMa 只打印工具列表就退出 | 在 bioconda 包装脚本后面又写了 `CLI`；`gemoma.cmd` 应为 `GeMoMa -Xmx{mem_gb}g` |
 | Snakemake 日志中有 `UserWarning: pkg_resources is deprecated ... pin to Setuptools<81`（来自 `stopit`） | 目前无害：Snakemake 的依赖 stopit 在导入 `pkg_resources`，setuptools 81 起弃用、之后的版本将移除它。在运行流程的环境中固定版本：`conda install -n concordia -c conda-forge "setuptools<81"` |
-| 主进程日志好几个小时没有变化，`squeue` 里没有正在运行的步骤作业，流程却没有结束 | Snakemake 主进程可能卡住（Snakemake 8.18.2 + SLURM 插件 2.6.0 遇到过一次，原因未明）。恢复：取消主进程作业，查看 `.snakemake/incomplete`（当时正在运行的作业的输出），运行 `snakemake ... --unlock`，用 dry-run 确认已完成的步骤不会重跑，再重新提交。`scripts/watch_snakemake.sh <日志> <主进程作业号>` 会在出现这种情况时提醒 |
-| 失败那次的日志被覆盖了 | 之前各次尝试的日志会保留：`<步骤>/logs/<脚本名>.out.attempt1`、`.attempt2` …… |
+| 主进程日志好几个小时没有变化，`squeue` 里没有正在运行的步骤作业，流程却没有结束 | Snakemake 主进程可能卡住（Snakemake 8.18.2 + SLURM 插件 2.6.0 遇到过一次，原因未明）。恢复：取消主进程作业，查看 `.snakemake/incomplete`（当时正在运行的作业的输出），运行 `snakemake ... --unlock`，用 dry-run 确认已完成的步骤不会重跑，再重新提交。`scripts/watch_snakemake.sh <日志> <主进程作业号>` 会在出现这种情况时提醒（连续三次检查都满足才提醒，只统计本流程的步骤作业） |
+| BUSCO 基因组模式报错：`stats.sh` 中 `java.lang.OutOfMemoryError` | 基因组 FASTA 每条序列只有很长的一行。现在有超过 1 Mb 的行时，流程会自动写出折行的副本；增加作业内存没有用 |
+| 失败那次的日志被覆盖了 | 失败的各次尝试的日志会保留为 `<步骤>/logs/<脚本名>.out.attempt1` / `.err.attempt1`、`.attempt2` ……（在该次尝试失败时复制；整个作业被 SIGKILL 强制终止时无法保存，例如某些内存不足的情况，此时请看 `sacct`） |
 | 启动时报 “BRAKER4 not found: .../external/BRAKER4/Snakefile does not exist” | 克隆代码目录时没有加 `--recursive`：在代码目录中运行 `git submodule update --init` |
 | StringTie 或 GeMoMa 报“CPU lacks AVX2”（或 `Illegal instruction`、退出码 132；GeMoMa 为 `mmseqs not available!`） | 节点 CPU 不支持 AVX2。在 SLURM profile 中用 `set-resources` 只对这两步排除这类节点（示例见 `profiles/slurm/config.zh.yaml`） |
 | 集群上每一步都只用很少的线程 / “--cores is 2 but steps request up to ...” | SLURM profile 没有设置 `cores`，Snakemake 改用主作业的 CPU 数。设置 `cores: 256` |

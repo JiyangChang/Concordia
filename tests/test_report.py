@@ -423,18 +423,22 @@ def test_resources_from_sacct(tmp_path):
     w(f"{out}/02_RNA/logs/benchmarks/05_stringtie.SR_stringtie.slurm_jobs", "201\n")
     w(f"{out}/05_EVM/logs/benchmarks/04_evm.tsv", bm + "3600\t1:00:00\t1000\t1\t1\t1\t0\t0\t80\t3600\n")
     w(f"{out}/05_EVM/logs/benchmarks/04_evm.slurm_jobs", "301\n")
+    w(f"{out}/03_Ab_initio/logs/benchmarks/02_braker4.tsv", bm + "3600\t1:00:00\t900\t1\t1\t1\t0\t0\t80\t60\n")
+    w(f"{out}/03_Ab_initio/logs/benchmarks/02_braker4.slurm_jobs", "401\n")
     req = f"{out}/07_Report/resource_requests.tsv"
     w(req, "rule\tthreads\tmem_mb\truntime_min\tbenchmark\n"
            "repeatmasker\t32\t32768\t4320\t01_Repeat/logs/benchmarks/02_repeatmasker.tsv\n"
            "stringtie\t8\t8192\t1440\t02_RNA/logs/benchmarks/05_stringtie.{tx_source}.tsv\n"
-           "evm\t32\t65536\t1440\t05_EVM/logs/benchmarks/04_evm.tsv\n")
+           "evm\t32\t65536\t1440\t05_EVM/logs/benchmarks/04_evm.tsv\n"
+           "braker4\t48\t131072\t4320\t03_Ab_initio/logs/benchmarks/02_braker4.tsv\n")
     fake = tmp_path / "bin"
     fake.mkdir()
     (fake / "sacct").write_text("#!/bin/sh\ncat <<'EOF'\n"
                                 "101|FAILED|  |32768M\n101.batch|OUT_OF_MEMORY|33554432K|\n"
                                 "102|COMPLETED||204800M\n102.batch|COMPLETED|52518292K|\n"
                                 "201|COMPLETED||8192M\n201.batch|COMPLETED|28048612K|\n"
-                                "301|COMPLETED||65536M\n301.batch|COMPLETED|2048000K|\nEOF\n")
+                                "301|COMPLETED||65536M\n301.batch|COMPLETED|2048000K|\n"
+                                "401|COMPLETED||131072M\n401.batch|COMPLETED|92000000K|\nEOF\n")
     os.chmod(fake / "sacct", 0o755)
     en, zh = str(tmp_path / "en.html"), str(tmp_path / "zh.html")
     env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}")
@@ -450,6 +454,8 @@ def test_resources_from_sacct(tmp_path):
     st = re.findall(r"<tr><td>stringtie</td>.*?</tr>", sec)[0]
     assert "<td>26.7</td><td>sacct</td>" in st and "memory near or above the request: use ≥ 35G" in st
     ev = re.findall(r"<tr><td>evm</td>.*?</tr>", sec)[0]
+    b4 = re.findall(r"<tr><td>braker4</td>.*?</tr>", sec)[0]
+    assert "<td>87.7</td><td>sacct</td>" in b4 and "use SLURM" not in b4 and "threads" not in b4
     assert "about 3G is enough" in ev                                 # lower memory only from sacct
 
 
@@ -492,3 +498,15 @@ def test_strandness_warning(tmp_path):
     assert r.returncode == 0, r.stderr
     h = open(en).read()
     assert "Strandness (inferred)" in h and "LEAF_SR (FR → RF)" in h and "ROOT_SR (" not in h
+
+
+def test_busco_drop_banner(tmp_path):
+    from make_report import busco_drop_banner
+    hdr = "source\tlineage\tC\tS\tD\tF\tM\tn\n"
+
+    def b(vals):
+        w(str(tmp_path / "05_EVM/qc/summary.tsv"), hdr + "".join(f"{s}\tpoales_odb12\t{c}\t0\t0\t0\t0\t9\n" for s, c in vals))
+        return busco_drop_banner(lambda *p: os.path.join(str(tmp_path), *p))
+    h = b([("braker4", 97.2), ("eviann", 90.7), ("evm", 87.5), ("final", 95.7)])
+    assert "EVM 87.5% &lt; BRAKER4 97.2%" in h and "95.7% &lt; BRAKER4 97.2%" in h
+    assert b([("braker4", 97.2), ("evm", 96.9), ("final", 98.0)]) == ""        # less than 1 point: no warning

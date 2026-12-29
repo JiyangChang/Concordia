@@ -33,6 +33,18 @@
 - StringTie 和 GeMoMa（mmseqs2）检查 CPU 的 AVX2 标志；老节点按步骤排除（`set-resources`）。
 - 启动时检查 BRAKER4 子模块；之前各次尝试的日志保存为 `.attempt<N>`；`scripts/watch_snakemake.sh` 在主进程疑似卡住时提醒。
 
+### 第二次集群测试的修复（*Carex*，333 Mb，只有短读）
+
+- 基因组 FASTA 中有超过 1 Mb 的行（每条染色体一行）时，自动写出折行的副本；之前 BUSCO 基因组模式会因 Java 内存不足而失败。
+- 失败尝试的日志现在确实会保留（`.attempt<N>`）：Snakemake 在下一次尝试开始前就删除日志，因此改为在失败时保存。
+- 使用 SLURM profile 时，`resources.default` 的内存也会生效（之前用的是 profile 的 `mem_mb: 8000`）；profile 的 `set-resources`
+  中 `runtime: "20h"` 这样的写法不再被忽略。
+- 提高默认内存：merge_bam 32G，fastp、sr_junctions 和 interproscan_merge 16G。
+- `scripts/watch_snakemake.sh` 连续三次检查都满足才提醒，并且只统计本流程的步骤作业。
+- EVM 或最终注释的 BUSCO 完整度比 EviAnn、BRAKER4 或 GeMoMa 低 1 个百分点以上时，报告给出警告。已知限制：EVM 会剔除 40% 以上
+  被重复序列覆盖的外显子，TE 库中混有基因片段时会丢失真基因。
+- 部署指南：BUSCO 服务器连不上时如何使用本地数据集。
+
 ### 已有分析的更新
 
 - 很多规则有改动，Snakemake 会因代码变化重跑大部分步骤。只重跑这些修复需要的部分：`--rerun-triggers mtime input --forcerun refine`

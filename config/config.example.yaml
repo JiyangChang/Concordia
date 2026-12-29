@@ -287,8 +287,8 @@ function:
 
 # Resources per step. Every step reads them: resources.<name> here, else a built-in default of that step (sized for
 # a large genome, see docs/deployment_guide.md), else resources.default. Names besides those below: lai, fastp,
-# nanoplot, evm_tune_run, final_tesorter, interproscan_setup, miniprot_index, miniprot, hisat2_index, hisat2_align,
-# minimap2_align, merge_bam, stringtie, eviann_group_bam, bam_sample_stats, lr_sample_chains, sr_junctions.
+# nanoplot, evm_tune_run, final_tesorter, interproscan_setup, interproscan_merge, miniprot_index, miniprot, hisat2_index,
+# hisat2_align, minimap2_align, merge_bam, stringtie, eviann_group_bam, bam_sample_stats, lr_sample_chains, sr_junctions.
 # Memory needs grow with genome size and repeat content: see the table in docs/deployment_guide.md (e.g. a 3.7 Gb
 # genome with 71% TEs needed about 360 GB for EDTA, 160 GB for BRAKER4, 90 GB for EviAnn, 50 GB for RepeatMasker).
 #   threads : number of threads (never more than --cores when running locally)

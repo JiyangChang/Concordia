@@ -41,6 +41,21 @@ Fixes from a whole-genome test on a SLURM cluster: a 3.7 Gb seagrass genome with
 - Start-up check for the BRAKER4 submodule; logs of earlier attempts kept as `.attempt<N>`;
   `scripts/watch_snakemake.sh` warns when the main process seems stuck.
 
+### Fixes from a second cluster test (*Carex*, 333 Mb, short reads only)
+
+- A genome FASTA with lines longer than 1 Mb (one line per chromosome) is rewritten with wrapped lines; BUSCO genome
+  mode failed on it with a Java out-of-memory error.
+- The logs of failed attempts are now really kept (`.attempt<N>`): Snakemake deletes them before the next attempt
+  starts, so they are saved when the attempt fails.
+- `resources.default` also sets the memory when a SLURM profile is used (the profile's `mem_mb: 8000` was used
+  instead), and text values such as `runtime: "20h"` in the profile's `set-resources` are no longer ignored.
+- Default memory raised: merge_bam 32G; fastp, sr_junctions and interproscan_merge 16G.
+- `scripts/watch_snakemake.sh` warns only after three checks in a row and counts only this workflow's step jobs.
+- The report warns when the BUSCO completeness of EVM or the final annotation is at least 1 point below that of
+  EviAnn, BRAKER4 or GeMoMa. Known limitation: EVM drops exons of which 40% or more is covered by repeats, so real
+  genes are lost when the TE library contains gene fragments.
+- Deployment guide: how to use local BUSCO datasets when the BUSCO server is not reachable.
+
 ### Updating an existing analysis
 
 - Many rules changed, so Snakemake would re-run most steps because their code changed. To re-run only what the fixes

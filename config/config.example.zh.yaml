@@ -254,8 +254,8 @@ function:
 
 # 每个步骤的资源。所有步骤都从这里读取：先看 resources.<名称>，没有时用该步骤的内置默认值（按大基因组设定，见
 # docs/deployment_guide.zh.md），再没有时用 resources.default。下面未列出的名称还有：lai、fastp、nanoplot、
-# evm_tune_run、final_tesorter、interproscan_setup、miniprot_index、miniprot、hisat2_index、hisat2_align、
-# minimap2_align、merge_bam、stringtie、eviann_group_bam、bam_sample_stats、lr_sample_chains、sr_junctions。
+# evm_tune_run、final_tesorter、interproscan_setup、interproscan_merge、miniprot_index、miniprot、hisat2_index、
+# hisat2_align、minimap2_align、merge_bam、stringtie、eviann_group_bam、bam_sample_stats、lr_sample_chains、sr_junctions。
 # 所需内存随基因组大小和重复序列比例增长：见 docs/deployment_guide.zh.md 中的表（例如 3.7 Gb、TE 占 71% 的基因组，
 # EDTA 约需 360 GB、BRAKER4 160 GB、EviAnn 90 GB、RepeatMasker 50 GB）。
 #   threads : 线程数（本地运行时不会超过 --cores）
